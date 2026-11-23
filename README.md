@@ -145,7 +145,7 @@ curl 'http://localhost:3000/__gateway/recording'
 curl 'http://localhost:3000/__gateway/state'
 ```
 
-管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签过滤、展开入参与场景、触发重载、查看 OpenAPI；还可以逐个接口启停、调节全局错误率与延迟、浏览最近请求并复制回放 YAML、清空内存数据。配置了 `admin-token` 时，在页面右上角填写令牌即可，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。
+管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签/来源文件过滤、展开入参与场景、触发重载、查看 OpenAPI；接口列表会显示每个接口来自哪个配置文件（内联配置显示为 `application.yml#gateway.endpoints`）。还可以逐个接口启停、调节全局错误率与延迟、浏览最近请求并复制回放 YAML、清空内存数据。配置了 `admin-token` 时，在页面右上角填写令牌即可，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。
 
 ## 配置入口
 

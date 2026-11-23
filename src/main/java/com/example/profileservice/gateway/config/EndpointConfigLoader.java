@@ -21,7 +21,9 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 从应用配置与外部 YAML 文件加载接口定义。
@@ -59,10 +61,14 @@ public class EndpointConfigLoader {
         List<EndpointDefinition> endpoints = new ArrayList<>();
         List<String> sources = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        Map<String, String> endpointSources = new LinkedHashMap<>();
 
         if (properties.getEndpoints() != null && !properties.getEndpoints().isEmpty()) {
             endpoints.addAll(properties.getEndpoints());
             sources.add("application.yml#gateway.endpoints");
+            for (EndpointDefinition endpoint : properties.getEndpoints()) {
+                rememberSource(endpointSources, endpoint, "application.yml#gateway.endpoints");
+            }
         }
 
         for (String location : properties.getEndpointFiles()) {
@@ -81,12 +87,12 @@ public class EndpointConfigLoader {
             }
             Arrays.sort(resources, Comparator.comparing(EndpointConfigLoader::safeName));
             for (Resource resource : resources) {
-                parseResource(resource, endpoints, sources, warnings);
+                parseResource(resource, endpoints, sources, warnings, endpointSources);
             }
         }
 
         this.lastFingerprint = computeFingerprint();
-        return new LoadResult(endpoints, sources, warnings, lastFingerprint);
+        return new LoadResult(endpoints, sources, warnings, lastFingerprint, endpointSources);
     }
 
     /**
@@ -99,7 +105,8 @@ public class EndpointConfigLoader {
     private void parseResource(Resource resource,
                                List<EndpointDefinition> endpoints,
                                List<String> sources,
-                               List<String> warnings) {
+                               List<String> warnings,
+                               Map<String, String> endpointSources) {
         String name = safeName(resource);
         try (InputStream inputStream = resource.getInputStream()) {
             Object root = new Yaml(new SafeConstructor(new LoaderOptions())).load(inputStream);
@@ -112,6 +119,9 @@ public class EndpointConfigLoader {
             }
             EndpointFile file = yamlMapper.convertValue(root, EndpointFile.class);
             endpoints.addAll(file.getEndpoints());
+            for (EndpointDefinition endpoint : file.getEndpoints()) {
+                rememberSource(endpointSources, endpoint, name);
+            }
             sources.add(name);
             log.debug("loaded {} endpoints from {}", file.getEndpoints().size(), name);
         } catch (IOException ex) {
@@ -152,6 +162,14 @@ public class EndpointConfigLoader {
         }
     }
 
+    private static void rememberSource(Map<String, String> endpointSources,
+                                       EndpointDefinition endpoint,
+                                       String source) {
+        if (endpoint != null && endpoint.getId() != null && !endpoint.getId().isBlank()) {
+            endpointSources.put(endpoint.getId(), source);
+        }
+    }
+
     /**
      * 一次加载的结果。
      *
@@ -159,10 +177,12 @@ public class EndpointConfigLoader {
      * @param sources   实际加载的来源（文件/内联）
      * @param warnings  非致命问题，例如文件不存在
      * @param fingerprint 配置指纹
+     * @param endpointSources 接口 id → 来源文件名（内联配置为 application.yml#gateway.endpoints）
      */
     public record LoadResult(List<EndpointDefinition> endpoints,
                              List<String> sources,
                              List<String> warnings,
-                             String fingerprint) {
+                             String fingerprint,
+                             Map<String, String> endpointSources) {
     }
 }

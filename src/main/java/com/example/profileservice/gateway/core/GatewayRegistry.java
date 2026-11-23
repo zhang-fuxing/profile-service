@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -106,7 +107,8 @@ public class GatewayRegistry {
                 elapsedMillis,
                 List.copyOf(result.sources()),
                 List.copyOf(result.warnings()),
-                result.fingerprint());
+                result.fingerprint(),
+                Map.copyOf(result.endpointSources()));
         snapshotRef.set(snapshot);
 
         if (routes.isEmpty()) {
@@ -152,10 +154,11 @@ public class GatewayRegistry {
                            long loadMillis,
                            List<String> sources,
                            List<String> warnings,
-                           String fingerprint) {
+                           String fingerprint,
+                           Map<String, String> endpointSources) {
 
         public static Snapshot empty() {
-            return new Snapshot(List.of(), List.of(), null, 0, List.of(), List.of(), "");
+            return new Snapshot(List.of(), List.of(), null, 0, List.of(), List.of(), "", Map.of());
         }
     }
 }

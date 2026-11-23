@@ -94,6 +94,14 @@
     font: inherit;
     background: var(--panel);
   }
+  .toolbar select {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    font: inherit;
+    max-width: 220px;
+  }
   button {
     padding: 7px 14px;
     border: 1px solid var(--border);
@@ -272,6 +280,9 @@
 
   <div class="toolbar">
     <input id="search" type="search" placeholder="按路径、接口 id、标签、描述过滤…">
+    <select id="source-filter" title="按来源文件过滤">
+      <option value="">全部来源</option>
+    </select>
     <button id="refresh" class="primary">刷新列表</button>
     <button id="reload">重新加载配置</button>
     <button id="openapi">查看 OpenAPI</button>
@@ -292,6 +303,7 @@
         <th style="width:88px">方法</th>
         <th>路径</th>
         <th style="width:180px">接口 id</th>
+        <th style="width:160px">来源文件</th>
         <th style="width:80px">响应</th>
         <th style="width:70px">参数</th>
         <th style="width:70px">场景</th>
@@ -347,6 +359,7 @@
     rows: document.getElementById('rows'),
     empty: document.getElementById('empty'),
     search: document.getElementById('search'),
+    sourceFilter: document.getElementById('source-filter'),
     refresh: document.getElementById('refresh'),
     reload: document.getElementById('reload'),
     openapi: document.getElementById('openapi'),
@@ -371,7 +384,7 @@
     reqDetail: document.getElementById('req-detail')
   };
 
-  var state = { endpoints: [], filter: '', expanded: {}, requests: [], reqFilter: '', yaml: '' };
+  var state = { endpoints: [], filter: '', sourceFilter: '', expanded: {}, requests: [], reqFilter: '', yaml: '' };
   var toastTimer = null;
 
   function esc(value) {
@@ -437,10 +450,11 @@
   }
 
   function matches(endpoint) {
+    if (state.sourceFilter && endpoint.sourceFile !== state.sourceFilter) return false;
     if (!state.filter) return true;
     var haystack = [endpoint.id, endpoint.path, endpoint.description,
       (endpoint.tags || []).join(' '), endpoint.responseType,
-      (endpoint.methods || []).join(' ')].join(' ').toLowerCase();
+      (endpoint.methods || []).join(' '), endpoint.sourceFile].join(' ').toLowerCase();
     return haystack.indexOf(state.filter) !== -1;
   }
 
@@ -466,6 +480,7 @@
       '<td>' + methodBadges(endpoint.methods) + '</td>' +
       '<td class="path">' + esc(endpoint.path) + '</td>' +
       '<td class="mono">' + esc(endpoint.id) + '</td>' +
+      '<td class="mono">' + (endpoint.sourceFile ? esc(endpoint.sourceFile) : '<span class="muted">-</span>') + '</td>' +
       '<td>' + esc(endpoint.responseType) + '</td>' +
       '<td>' + (endpoint.params ? endpoint.params.length : 0) + '</td>' +
       '<td>' + (endpoint.scenarios ? endpoint.scenarios.length : 0) + '</td>' +
@@ -480,7 +495,7 @@
       '<button data-copy="' + esc(endpoint.path) + '">复制路径</button></td>' +
       '</tr>';
     if (state.expanded[index]) {
-      row += '<tr class="detail" id="' + detailId + '"><td colspan="8"><div class="detail-inner">' +
+      row += '<tr class="detail" id="' + detailId + '"><td colspan="9"><div class="detail-inner">' +
         '<div><h4>入参</h4>' + paramTable(endpoint.params) + '</div>' +
         '<div><h4>场景</h4>' + scenarioList(endpoint.scenarios) +
         '<h4 style="margin-top:12px">其他</h4><div class="hint">响应类型：' + esc(endpoint.responseType) +
@@ -488,6 +503,23 @@
         '</div></td></tr>';
     }
     return row;
+  }
+
+  function renderSourceOptions() {
+    var sources = [];
+    state.endpoints.forEach(function (endpoint) {
+      if (endpoint.sourceFile && sources.indexOf(endpoint.sourceFile) < 0) {
+        sources.push(endpoint.sourceFile);
+      }
+    });
+    sources.sort();
+    els.sourceFilter.innerHTML = '<option value="">全部来源</option>' + sources.map(function (source) {
+      return '<option value="' + esc(source) + '">' + esc(source) + '</option>';
+    }).join('');
+    if (state.sourceFilter && sources.indexOf(state.sourceFilter) < 0) {
+      state.sourceFilter = '';
+    }
+    els.sourceFilter.value = state.sourceFilter;
   }
 
   function render() {
@@ -512,6 +544,7 @@
       var data = await api('/endpoints');
       state.endpoints = data.endpoints || [];
       applyMeta(data);
+      renderSourceOptions();
       if (data.warnings && data.warnings.length) {
         showMessage('配置加载告警：\n' + data.warnings.join('\n'));
       } else {
@@ -522,6 +555,7 @@
       showError(err);
       if (err.status === 401) {
         state.endpoints = [];
+        renderSourceOptions();
         render();
       }
     } finally {
@@ -723,6 +757,10 @@
 
   els.search.addEventListener('input', function () {
     state.filter = els.search.value.trim().toLowerCase();
+    render();
+  });
+  els.sourceFilter.addEventListener('change', function () {
+    state.sourceFilter = els.sourceFilter.value;
     render();
   });
   els.refresh.addEventListener('click', load);

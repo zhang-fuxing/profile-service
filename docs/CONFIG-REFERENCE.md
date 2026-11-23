@@ -46,8 +46,8 @@
 
 | 路径 | 方法 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
-| `/`、`/ui` | GET | 否 | 管理控制台页面（清单、搜索、重载、OpenAPI） |
-| `/endpoints` | GET | 是 | 接口清单与加载元信息 |
+| `/`、`/ui` | GET | 否 | 管理控制台页面（清单、搜索、按来源文件过滤、重载、OpenAPI） |
+| `/endpoints` | GET | 是 | 接口清单与加载元信息；每项含 `sourceFile`（内联配置为 `application.yml#gateway.endpoints`） |
 | `/reload` | POST | 是 | 重新加载并校验配置，失败保留旧快照 |
 | `/openapi.json` | GET | 是 | OpenAPI 3.0 文档 |
 | `/health` | GET | 否 | 探活：状态、接口数、运行时长 |

@@ -242,6 +242,13 @@ class GatewayIntegrationTest {
         assertEquals(23, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
+        JsonNode endpoints = body.get("endpoints");
+        assertTrue(endpoints.isArray() && endpoints.size() == 23);
+        for (JsonNode endpoint : endpoints) {
+            assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
+                    "每个接口都应标注来源文件，便于管理台按来源过滤");
+        }
+
         HttpResponse<String> reload = exchange("POST", "/__gateway/reload", Map.of(), null);
         assertEquals(200, reload.statusCode());
         assertTrue(objectMapper.readTree(reload.body()).get("reloaded").asBoolean());
@@ -258,6 +265,8 @@ class GatewayIntegrationTest {
         assertTrue(page.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
         assertTrue(page.body().contains("管理控制台"));
         assertTrue(page.body().contains("重新加载配置"));
+        assertTrue(page.body().contains("来源文件"), "接口列表应展示来源文件列");
+        assertTrue(page.body().contains("source-filter"), "应提供按来源文件过滤的下拉框");
 
         HttpResponse<String> root = exchange("GET", "/__gateway", Map.of(), null);
         assertEquals(200, root.statusCode(), "管理前缀根路径也应能打开控制台");

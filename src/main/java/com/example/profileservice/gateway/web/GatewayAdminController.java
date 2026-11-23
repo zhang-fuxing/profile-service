@@ -115,7 +115,7 @@ public class GatewayAdminController {
         result.put("warnings", snapshot.warnings());
         List<Map<String, Object>> items = new ArrayList<>();
         for (EndpointDefinition endpoint : snapshot.endpoints()) {
-            items.add(describe(endpoint));
+            items.add(describe(endpoint, snapshot.endpointSources().get(endpoint.getId())));
         }
         result.put("endpoints", items);
         return result;
@@ -377,13 +377,14 @@ public class GatewayAdminController {
         }
     }
 
-    private Map<String, Object> describe(EndpointDefinition endpoint) {
+    private Map<String, Object> describe(EndpointDefinition endpoint, String sourceFile) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", endpoint.getId());
         item.put("path", endpoint.getPath());
         item.put("methods", endpoint.getMethods().isEmpty() ? List.of("*") : endpoint.getMethods());
         item.put("enabled", endpoint.isEnabled());
         item.put("runtimeEnabled", runtimeControls.isEnabled(endpoint.getId(), endpoint.isEnabled()));
+        item.put("sourceFile", sourceFile == null ? "" : sourceFile);
         if (endpoint.getDescription() != null) {
             item.put("description", endpoint.getDescription());
         }
