@@ -3,33 +3,42 @@ package com.example.profileservice.gateway.request;
 import com.example.profileservice.gateway.config.GatewayProperties;
 import com.example.profileservice.gateway.model.ParamLocation;
 import com.example.profileservice.gateway.support.GatewayException;
+import com.example.profileservice.gateway.support.PlaceholderSyntax;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.NullNode;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 响应模板占位符引擎。语法 {@code ${表达式}}，支持 {@code ${表达式:-默认值}}。
  *
- * <p>表达式分类：</p>
- * <ul>
- *     <li>命名空间：params / query / path / header / cookie / form / json / endpoint</li>
- *     <li>内置：uuid、seq、now、now:格式、timestamp、traceId、body、method、path、queryString、random:位数、random-int:min,max</li>
- *     <li>未声明参数名直写：{@code ${profileId}} 等价于 {@code ${params.profileId}}</li>
- * </ul>
+ * <p>解析顺序由注册表固定为：</p>
+ * <ol>
+ *     <li>无参内置函数（精确匹配，如 {@code uuid}、{@code now}）</li>
+ *     <li>带前缀的命名空间/函数（最长前缀优先，如 {@code params.}、{@code fake:}、{@code now:格式}）</li>
+ *     <li>未声明参数名直写兜底：{@code ${profileId}} 等价于 {@code ${params.profileId}}</li>
+ * </ol>
+ *
+ * <p>新增占位符只需在 {@code registerResolvers()} 中注册一个精确函数或前缀函数，
+ * 并把名称登记到 {@link PlaceholderSyntax}；{@code lookup} 本身不需要改动。</p>
  */
 @Component
 public class PlaceholderResolver {
@@ -40,6 +49,9 @@ public class PlaceholderResolver {
 
     private static final DateTimeFormatter DEFAULT_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
+    private static final String ENDPOINT_FIELD_ID = "id";
+    private static final String ENDPOINT_FIELD_PATH = "path";
+
     /**
      * 请求头缺失时返回 JSON null。请求头属于可选元数据，缺失是常态，
      * 因此不参与 strict-placeholders 报错，也不返回空串（空串在 JSON 里会变成 ""，容易被误读）。
@@ -47,15 +59,24 @@ public class PlaceholderResolver {
      */
     private static final JsonNode MISSING_HEADER_VALUE = NullNode.getInstance();
 
+    private record PrefixResolver(String prefix,
+                                  BiFunction<String, GatewayRequestContext, Object> handler) {
+    }
+
     private final GatewayProperties properties;
 
     private final ObjectMapper objectMapper;
 
     private final AtomicLong sequence = new AtomicLong();
 
+    private final Map<String, Function<GatewayRequestContext, Object>> exactResolvers = new LinkedHashMap<>();
+
+    private final List<PrefixResolver> prefixResolvers = new ArrayList<>();
+
     public PlaceholderResolver(GatewayProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
+        registerResolvers();
     }
 
     /**
@@ -84,7 +105,7 @@ public class PlaceholderResolver {
         int defaultIndex = expr.indexOf(":-");
         String fallback = null;
         // fake:date:-7 里的 :- 是负号，不是默认值分隔符
-        if (defaultIndex > 0 && !expr.startsWith("fake:date:")) {
+        if (defaultIndex > 0 && !expr.startsWith(PlaceholderSyntax.FAKE_DATE)) {
             fallback = expr.substring(defaultIndex + 2);
             expr = expr.substring(0, defaultIndex).trim();
         }
@@ -111,10 +132,11 @@ public class PlaceholderResolver {
      * 这类缺失按「null」处理，而不是报占位符错误。
      */
     private boolean isHeaderReference(String expr, GatewayRequestContext context) {
-        if (expr.startsWith("header.")) {
+        if (expr.startsWith(PlaceholderSyntax.HEADER)) {
             return true;
         }
-        String name = expr.startsWith("params.") ? expr.substring("params.".length()) : expr;
+        String name = expr.startsWith(PlaceholderSyntax.PARAMS)
+                ? expr.substring(PlaceholderSyntax.PARAMS.length()) : expr;
         return context.isDeclaredHeader(name);
     }
 
@@ -129,178 +151,116 @@ public class PlaceholderResolver {
         return matcher.matches() ? Optional.of(matcher.group(1)) : Optional.empty();
     }
 
+    /**
+     * 注册内置函数。函数名与前缀常量统一放在 {@link PlaceholderSyntax}，
+     * 这里只做「名字 → 实现」的绑定，不再散落 if 判断。
+     */
+    private void registerResolvers() {
+        exact(PlaceholderSyntax.UUID, context -> UUID.randomUUID().toString());
+        exact(PlaceholderSyntax.SEQ, context -> sequence.incrementAndGet());
+        exact(PlaceholderSyntax.TIMESTAMP, context -> System.currentTimeMillis());
+        exact(PlaceholderSyntax.TRACE_ID, GatewayRequestContext::traceId);
+        exact(PlaceholderSyntax.TRACE_ID_ALIAS, GatewayRequestContext::traceId);
+        exact(PlaceholderSyntax.REQUEST_ID, GatewayRequestContext::traceId);
+        exact(PlaceholderSyntax.BODY, GatewayRequestContext::rawBodyText);
+        exact(PlaceholderSyntax.METHOD, context -> context.request().getMethod());
+        exact(PlaceholderSyntax.PATH_URI, context -> context.request().getRequestURI());
+        exact(PlaceholderSyntax.QUERY_STRING, context -> context.request().getQueryString());
+        exact(PlaceholderSyntax.NOW, context ->
+                LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).format(DEFAULT_TIME));
+
+        prefix(PlaceholderSyntax.PARAMS, (name, context) -> context.declaredValue(name));
+        prefix(PlaceholderSyntax.QUERY, this::queryValue);
+        prefix(PlaceholderSyntax.PATH,
+                (name, context) -> context.effectiveValue(ParamLocation.PATH, name));
+        prefix(PlaceholderSyntax.STORE, this::storeValue);
+        prefix(PlaceholderSyntax.HEADER,
+                (name, context) -> context.effectiveValue(ParamLocation.HEADER, name));
+        prefix(PlaceholderSyntax.COOKIE,
+                (name, context) -> context.effectiveValue(ParamLocation.COOKIE, name));
+        prefix(PlaceholderSyntax.FORM,
+                (name, context) -> context.effectiveValue(ParamLocation.FORM, name));
+        prefix(PlaceholderSyntax.JSON, (jsonPath, context) ->
+                toJavaValue(JsonPathLite.find(context.json(), jsonPath)));
+        prefix(PlaceholderSyntax.FILE, this::uploadValue);
+        prefix(PlaceholderSyntax.FAKE, (kind, context) -> FakeDataGenerator.generate(kind));
+        prefix(PlaceholderSyntax.ENDPOINT, this::endpointValue);
+        prefix(PlaceholderSyntax.NOW_PATTERN, this::nowFormatted);
+        prefix(PlaceholderSyntax.RANDOM_INT, this::randomInt);
+        prefix(PlaceholderSyntax.RANDOM, this::randomDigits);
+
+        // 最长前缀优先：random-int: 必须先于 random: 命中，未来新增包含关系的前缀也不会互相遮挡。
+        prefixResolvers.sort(Comparator.comparingInt((PrefixResolver resolver) ->
+                resolver.prefix().length()).reversed());
+    }
+
+    private void exact(String name, Function<GatewayRequestContext, Object> resolver) {
+        exactResolvers.put(name, resolver);
+    }
+
+    private void prefix(String prefix,
+                        BiFunction<String, GatewayRequestContext, Object> resolver) {
+        prefixResolvers.add(new PrefixResolver(prefix, resolver));
+    }
+
     private Object lookup(String expr, GatewayRequestContext context) {
         if (expr.isEmpty()) {
             return null;
         }
-        if (expr.startsWith("params.")) {
-            return context.declaredValue(expr.substring("params.".length()));
+        Function<GatewayRequestContext, Object> exactResolver = exactResolvers.get(expr);
+        if (exactResolver != null) {
+            return exactResolver.apply(context);
         }
-        if (expr.startsWith("query.")) {
-            return queryValue(expr.substring("query.".length()), context);
-        }
-        if (expr.startsWith("path.")) {
-            return context.effectiveValue(ParamLocation.PATH, expr.substring("path.".length()));
-        }
-        if (expr.startsWith("store.")) {
-            return storeValue(expr.substring("store.".length()), context);
-        }
-        if (expr.startsWith("header.")) {
-            return context.effectiveValue(ParamLocation.HEADER, expr.substring("header.".length()));
-        }
-        if (expr.startsWith("cookie.")) {
-            return context.effectiveValue(ParamLocation.COOKIE, expr.substring("cookie.".length()));
-        }
-        if (expr.startsWith("form.")) {
-            return context.effectiveValue(ParamLocation.FORM, expr.substring("form.".length()));
-        }
-        if (expr.startsWith("json.")) {
-            return toJavaValue(JsonPathLite.find(context.json(), expr.substring("json.".length())));
-        }
-        if (expr.startsWith("file.")) {
-            return uploadValue(expr.substring("file.".length()), context);
-        }
-        if (expr.startsWith("fake:")) {
-            return fakeValue(expr.substring("fake:".length()));
-        }
-        if (expr.startsWith("endpoint.")) {
-            String field = expr.substring("endpoint.".length());
-            return switch (field) {
-                case "id" -> context.endpoint().getId();
-                case "path" -> context.endpoint().getPath();
-                default -> null;
-            };
-        }
-
-        switch (expr) {
-            case "uuid":
-                return UUID.randomUUID().toString();
-            case "seq":
-                return sequence.incrementAndGet();
-            case "timestamp":
-                return System.currentTimeMillis();
-            case "traceId", "trace-id", "requestId":
-                return context.traceId();
-            case "body":
-                return context.rawBodyText();
-            case "method":
-                return context.request().getMethod();
-            case "path":
-                return context.request().getRequestURI();
-            case "queryString":
-                return context.request().getQueryString();
-            case "now":
-                return LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS).format(DEFAULT_TIME);
-            default:
-                break;
-        }
-
-        if (expr.startsWith("now:")) {
-            try {
-                return LocalDateTime.now().format(DateTimeFormatter.ofPattern(expr.substring("now:".length())));
-            } catch (Exception ex) {
-                throw new GatewayException(500, "INVALID_TIME_PATTERN",
-                        "占位符时间格式非法: " + expr);
+        for (PrefixResolver resolver : prefixResolvers) {
+            if (expr.startsWith(resolver.prefix())) {
+                return resolver.handler().apply(
+                        expr.substring(resolver.prefix().length()), context);
             }
         }
-        if (expr.startsWith("random-int:")) {
-            String[] parts = expr.substring("random-int:".length()).split(",");
-            try {
-                int min = Integer.parseInt(parts[0].trim());
-                int max = Integer.parseInt(parts[1].trim());
-                return ThreadLocalRandom.current().nextInt(min, max + 1);
-            } catch (Exception ex) {
-                throw new GatewayException(500, "INVALID_PLACEHOLDER", "random-int 用法: ${random-int:100,999}");
-            }
-        }
-        if (expr.startsWith("random:")) {
-            try {
-                int digits = Integer.parseInt(expr.substring("random:".length()));
-                if (digits < 1 || digits > 18) {
-                    throw new NumberFormatException("digits out of range");
-                }
-                long base = (long) Math.pow(10, digits - 1);
-                long bound = (long) Math.pow(10, digits) - base;
-                return base + ThreadLocalRandom.current().nextLong(bound);
-            } catch (Exception ex) {
-                throw new GatewayException(500, "INVALID_PLACEHOLDER", "random 用法: ${random:6}，位数 1-18");
-            }
-        }
-
-        Object declared = context.declaredValue(expr);
-        return declared;
+        return context.declaredValue(expr);
     }
 
-    private static final String[] SURNAMES = {
-            "赵", "钱", "孙", "李", "周", "吴", "郑", "王", "冯", "陈",
-            "褚", "卫", "蒋", "沈", "韩", "杨", "朱", "秦", "尤", "许"};
-
-    private static final String[] GIVEN_NAMES = {
-            "子涵", "雨桐", "浩然", "思远", "欣怡", "梓萱", "宇航", "嘉怡",
-            "明轩", "若曦", "俊杰", "诗涵", "天佑", "梦琪", "志强", "佳琪",
-            "文博", "静怡", "晨曦", "雅婷"};
-
-    private static final String[] PHONE_PREFIXES = {
-            "130", "131", "132", "133", "135", "136", "137", "138", "139",
-            "150", "151", "152", "155", "156", "157", "158", "159",
-            "176", "177", "178", "180", "181", "182", "183", "185", "186", "187", "188", "189"};
-
-    private static final String[] ID_AREAS = {
-            "110101", "110105", "310101", "310104", "440106", "440305",
-            "330106", "320102", "420106", "510107", "610113", "370102"};
-
-    private static final int[] ID_WEIGHTS = {7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2};
-
-    private static final char[] ID_CHECKSUM = {'1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'};
-
-    private Object fakeValue(String kind) {
-        if (kind == null || kind.isBlank()) {
-            return null;
-        }
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        if (kind.equals("name")) {
-            return SURNAMES[random.nextInt(SURNAMES.length)]
-                    + GIVEN_NAMES[random.nextInt(GIVEN_NAMES.length)];
-        }
-        if (kind.equals("phone")) {
-            return PHONE_PREFIXES[random.nextInt(PHONE_PREFIXES.length)]
-                    + String.format("%08d", random.nextInt(100_000_000));
-        }
-        if (kind.equals("id-card")) {
-            return idCard(random);
-        }
-        if (kind.startsWith("date:")) {
-            return fakeDate(kind.substring("date:".length()));
-        }
-        throw new GatewayException(500, "INVALID_PLACEHOLDER",
-                "fake 用法: ${fake:name} / ${fake:phone} / ${fake:id-card} / ${fake:date:±n}");
+    private Object endpointValue(String field, GatewayRequestContext context) {
+        return switch (field) {
+            case ENDPOINT_FIELD_ID -> context.endpoint().getId();
+            case ENDPOINT_FIELD_PATH -> context.endpoint().getPath();
+            default -> null;
+        };
     }
 
-    private String idCard(ThreadLocalRandom random) {
-        String area = ID_AREAS[random.nextInt(ID_AREAS.length)];
-        LocalDate birthday = LocalDate.now()
-                .minusYears(18 + random.nextInt(43))
-                .minusDays(random.nextInt(365));
-        String serial = String.format("%03d", random.nextInt(1000));
-        String first17 = area + birthday.format(DateTimeFormatter.BASIC_ISO_DATE) + serial;
-        int sum = 0;
-        for (int i = 0; i < 17; i++) {
-            sum += Character.digit(first17.charAt(i), 10) * ID_WEIGHTS[i];
-        }
-        return first17 + ID_CHECKSUM[sum % 11];
-    }
-
-    private String fakeDate(String spec) {
-        String value = spec == null ? "" : spec.trim();
-        int colon = value.indexOf(':');
-        String offsetPart = colon > 0 ? value.substring(0, colon) : value;
-        String pattern = colon > 0 ? value.substring(colon + 1) : "yyyy-MM-dd";
+    private Object nowFormatted(String pattern, GatewayRequestContext context) {
         try {
-            long offset = offsetPart.isEmpty() ? 0 : Long.parseLong(offsetPart.replace("+", ""));
-            return LocalDate.now().plusDays(offset).format(DateTimeFormatter.ofPattern(pattern));
+            return LocalDateTime.now().format(DateTimeFormatter.ofPattern(pattern));
+        } catch (Exception ex) {
+            throw new GatewayException(500, "INVALID_TIME_PATTERN",
+                    "占位符时间格式非法: " + PlaceholderSyntax.NOW_PATTERN + pattern);
+        }
+    }
+
+    private Object randomInt(String range, GatewayRequestContext context) {
+        String[] parts = range.split(",");
+        try {
+            int min = Integer.parseInt(parts[0].trim());
+            int max = Integer.parseInt(parts[1].trim());
+            return ThreadLocalRandom.current().nextInt(min, max + 1);
         } catch (Exception ex) {
             throw new GatewayException(500, "INVALID_PLACEHOLDER",
-                    "fake:date 用法: ${fake:date:-7} 或 ${fake:date:+3:yyyyMMdd}");
+                    "random-int 用法: ${random-int:100,999}");
+        }
+    }
+
+    private Object randomDigits(String value, GatewayRequestContext context) {
+        try {
+            int digits = Integer.parseInt(value);
+            if (digits < 1 || digits > 18) {
+                throw new NumberFormatException("digits out of range");
+            }
+            long base = (long) Math.pow(10, digits - 1);
+            long bound = (long) Math.pow(10, digits) - base;
+            return base + ThreadLocalRandom.current().nextLong(bound);
+        } catch (Exception ex) {
+            throw new GatewayException(500, "INVALID_PLACEHOLDER",
+                    "random 用法: ${random:6}，位数 1-18");
         }
     }
 
@@ -338,7 +298,7 @@ public class PlaceholderResolver {
             return null;
         }
         if (dot <= 0) {
-            Map<String, Object> summary = new java.util.LinkedHashMap<>();
+            Map<String, Object> summary = new LinkedHashMap<>();
             summary.put("filename", file.filename());
             summary.put("contentType", file.contentType());
             summary.put("size", file.size());
@@ -348,13 +308,14 @@ public class PlaceholderResolver {
             case "filename" -> file.filename();
             case "content-type" -> file.contentType();
             case "size" -> file.size();
-            case "base64" -> java.util.Base64.getEncoder().encodeToString(file.content());
+            case "base64" -> Base64.getEncoder().encodeToString(file.content());
             case "text" -> new String(file.content(), java.nio.charset.StandardCharsets.UTF_8);
             default -> null;
         };
     }
 
-    private Object storeValue(String path, GatewayRequestContext context) {        Map<String, Object> values = context.storeValues();
+    private Object storeValue(String path, GatewayRequestContext context) {
+        Map<String, Object> values = context.storeValues();
         if (values.containsKey(path)) {
             return values.get(path);
         }

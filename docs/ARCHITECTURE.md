@@ -113,6 +113,7 @@ Tomcat
 - 请求头是例外：`header.<name>` 与声明为 `in: HEADER` 的可选入参缺失时输出 null（结构化 JSON 为 `null` 值，文本/响应头为字符串 `null`），既不让模板报 500，也不退化成空串；`:-默认值` 仍然优先生效。
 - 未声明且不存在 → `strict-placeholders=true` 时 500，避免拼写错误静默变空串；可用 `:-默认值` 兜底。
 - 内置函数（`uuid`/`seq`/`now`/`random`/`fake:*` 等）**每次出现独立求值**。需要「同一值多处复用」时，先赋值给结构化字段，或使用 `traceId` 这类请求级常量。
+- 占位符解析采用注册表分派：无参函数走精确匹配，命名空间与带参函数走前缀匹配（最长前缀优先），最后才回落到未声明参数名。语法常量集中在 `PlaceholderSyntax`，新增函数只注册实现，不改 `lookup`；假数据生成独立在 `FakeDataGenerator`。
 - 同名查询参数同时保留「首个值」与「完整列表」：`${query.tag}` 兼容旧语义取第一个，`${query.tag[i]}` / `${query.tag[*]}` 取指定位置或数组。
 - multipart：字段写入 `form`，文件保存为 `UploadedFile(filename, contentType, size, bytes)`，通过 `file.<name>.*` 读取；原始 multipart 报文不进入 `body`。
 

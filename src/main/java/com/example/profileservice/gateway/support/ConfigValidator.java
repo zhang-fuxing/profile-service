@@ -47,13 +47,6 @@ public class ConfigValidator {
     private static final Set<String> CONDITION_SOURCES =
             Set.of("header", "query", "path", "cookie", "form", "json", "body");
 
-    private static final Set<String> NAMESPACES =
-            Set.of("params", "query", "path", "header", "cookie", "form", "json", "endpoint", "store", "file");
-
-    private static final Set<String> BUILTINS =
-            Set.of("uuid", "seq", "now", "timestamp", "traceId", "trace-id", "body",
-                    "method", "path", "queryString", "requestId");
-
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]*)}");
 
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{([^/}:]+)(?::[^/}]+)?}");
@@ -441,31 +434,31 @@ public class ConfigValidator {
     private void validateExpression(String expression, String where, Set<String> knownNames, List<String> errors) {
         String expr = expression;
         int defaultIndex = expr.indexOf(":-");
-        if (defaultIndex > 0 && !expr.startsWith("fake:date:")) {
+        if (defaultIndex > 0 && !expr.startsWith(PlaceholderSyntax.FAKE_DATE)) {
             expr = expr.substring(0, defaultIndex).trim();
         }
         if (expr.isEmpty()) {
             errors.add(where + ": 占位符表达式为空");
             return;
         }
-        if (expr.startsWith("fake:")) {
-            String kind = expr.substring("fake:".length());
+        if (expr.startsWith(PlaceholderSyntax.FAKE)) {
+            String kind = expr.substring(PlaceholderSyntax.FAKE.length());
             if (!kind.equals("name") && !kind.equals("phone") && !kind.equals("id-card")
                     && !kind.startsWith("date:")) {
                 errors.add(where + ": fake 占位符仅支持 name/phone/id-card/date:±n，收到 " + expr);
             }
             return;
         }
-        if (expr.startsWith("now:")) {
+        if (expr.startsWith(PlaceholderSyntax.NOW_PATTERN)) {
             try {
-                DateTimeFormatter.ofPattern(expr.substring("now:".length()));
+                DateTimeFormatter.ofPattern(expr.substring(PlaceholderSyntax.NOW_PATTERN.length()));
             } catch (Exception ex) {
                 errors.add(where + ": 时间格式非法 " + expr);
             }
             return;
         }
-        if (expr.startsWith("random-int:")) {
-            String range = expr.substring("random-int:".length());
+        if (expr.startsWith(PlaceholderSyntax.RANDOM_INT)) {
+            String range = expr.substring(PlaceholderSyntax.RANDOM_INT.length());
             String[] parts = range.split(",");
             if (parts.length != 2) {
                 errors.add(where + ": random-int 需要 min,max 两个参数");
@@ -482,22 +475,23 @@ public class ConfigValidator {
             }
             return;
         }
-        if (expr.startsWith("random:")) {
+        if (expr.startsWith(PlaceholderSyntax.RANDOM)) {
             try {
-                Integer.parseInt(expr.substring("random:".length()));
+                Integer.parseInt(expr.substring(PlaceholderSyntax.RANDOM.length()));
             } catch (NumberFormatException ex) {
                 errors.add(where + ": random 需要位数，如 ${random:6}");
             }
             return;
         }
-        if (BUILTINS.contains(expr)) {
+        if (PlaceholderSyntax.BUILTINS.contains(expr)) {
             return;
         }
         int dot = expr.indexOf('.');
         if (dot > 0) {
             String namespace = expr.substring(0, dot);
-            if (!NAMESPACES.contains(namespace)) {
-                errors.add(where + ": 未知占位符命名空间 ${" + expression + "}，可用 " + NAMESPACES);
+            if (!PlaceholderSyntax.NAMESPACES.contains(namespace)) {
+                errors.add(where + ": 未知占位符命名空间 ${" + expression + "}，可用 "
+                        + PlaceholderSyntax.NAMESPACES);
                 return;
             }
             return;

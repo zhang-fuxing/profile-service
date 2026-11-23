@@ -140,10 +140,11 @@ public class CsvRenderer implements BodyRenderer {
 
 ### 7.2 新增占位符函数
 
-1. 在 `PlaceholderResolver.lookup` 增加分支，保持「前缀命名空间优先、内置函数其次、未声明参数兜底」的顺序。
-2. 在 `ConfigValidator.BUILTINS`/`NAMESPACES` 登记，确保启动期能识别。
-3. 补单测：命中、缺失、默认值三种路径。
-4. 若函数有副作用（随机、自增），在文档注明「每次出现独立求值」。
+1. 在 `PlaceholderSyntax` 登记函数名或前缀常量（解析器与 `ConfigValidator` 共用这一份语法定义）。
+2. 在 `PlaceholderResolver.registerResolvers()` 中注册实现：无参函数用 `exact(...)`，带参函数用 `prefix(...)`；不要再向 `lookup` 堆 `if` 分支。前缀按最长优先匹配，兼容 `random-int:` 与 `random:` 这种包含关系。
+3. 若函数涉及假数据等独立数据源，放到 `FakeDataGenerator` 一类辅助类，保持解析器只负责编排。
+4. 补集成测试：命中、缺失、默认值三种路径。
+5. 若函数有副作用（随机、自增），在文档注明「每次出现独立求值」。
 
 ### 7.3 新增参数类型/来源
 
