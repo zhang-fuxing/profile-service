@@ -42,21 +42,33 @@ public class GatewayEndpointExecutor {
 
     private final PlaceholderResolver placeholderResolver;
 
+    private final RuntimeControls runtimeControls;
+
+    private final StateStore stateStore;
+
     public GatewayEndpointExecutor(GatewayRequestContextFactory contextFactory,
                                    GatewayParamResolver paramResolver,
                                    ScenarioSelector scenarioSelector,
                                    ResponseRendererRegistry rendererRegistry,
-                                   PlaceholderResolver placeholderResolver) {
+                                   PlaceholderResolver placeholderResolver,
+                                   RuntimeControls runtimeControls,
+                                   StateStore stateStore) {
         this.contextFactory = contextFactory;
         this.paramResolver = paramResolver;
         this.scenarioSelector = scenarioSelector;
         this.rendererRegistry = rendererRegistry;
         this.placeholderResolver = placeholderResolver;
+        this.runtimeControls = runtimeControls;
+        this.stateStore = stateStore;
     }
 
     public void execute(RouteMatch match, HttpServletRequest request, HttpServletResponse response)
             throws IOException {
         EndpointDefinition endpoint = match.route().endpoint();
+        if (!runtimeControls.isEnabled(endpoint.getId(), endpoint.isEnabled())) {
+            throw new GatewayException(503, "ENDPOINT_DISABLED",
+                    "接口已通过管理控制台关闭: " + endpoint.getId());
+        }
         request.setAttribute(GatewayAttributes.ENDPOINT_ID, endpoint.getId());
 
         GatewayRequestContext context = contextFactory.create(endpoint, request, match.pathVariables());
@@ -65,8 +77,18 @@ public class GatewayEndpointExecutor {
         ScenarioSelector.EffectiveResponse effective = scenarioSelector.select(endpoint, context);
         ResponseDefinition definition = effective.response();
 
-        if (effective.delayMs() > 0) {
-            sleep(effective.delayMs());
+        RuntimeControls.FaultDecision fault = runtimeControls.decide(request);
+        long delayMs = effective.delayMs() + fault.delayMs();
+        if (fault.error()) {
+            sleep(delayMs);
+            throw runtimeControls.error();
+        }
+        if (delayMs > 0) {
+            sleep(delayMs);
+        }
+
+        if (definition.getStore() != null) {
+            context.storeValues().putAll(stateStore.apply(definition.getStore(), context).values());
         }
 
         response.setStatus(definition.effectiveStatus());

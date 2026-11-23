@@ -238,7 +238,7 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(12, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(18, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         HttpResponse<String> reload = exchange("POST", "/__gateway/reload", Map.of(), null);
@@ -272,6 +272,97 @@ class GatewayIntegrationTest {
         assertEquals(200, response.statusCode());
         assertEquals("http://localhost:5173",
                 response.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+    }
+
+    @Test
+    void runtimeToggleDisablesEndpoint() throws Exception {
+        HttpResponse<String> off = exchange("POST", "/__gateway/endpoints/test-text/enabled?enabled=false",
+                Map.of(), null);
+        assertEquals(200, off.statusCode());
+        assertFalse(objectMapper.readTree(off.body()).get("enabled").asBoolean());
+        try {
+            HttpResponse<String> blocked = exchange("GET", "/test/text", Map.of(), null);
+            assertEquals(503, blocked.statusCode());
+            assertEquals("ENDPOINT_DISABLED", objectMapper.readTree(blocked.body()).get("code").asText());
+        } finally {
+            exchange("POST", "/__gateway/endpoints/test-text/enabled?enabled=true", Map.of(), null);
+        }
+        assertEquals(200, exchange("GET", "/test/text", Map.of(), null).statusCode());
+    }
+
+    @Test
+    void faultInjectionCanBeForcedAndBypassed() throws Exception {
+        exchange("POST", "/__gateway/fault?error-rate=1.0", Map.of(), null);
+        try {
+            HttpResponse<String> failed = exchange("GET", "/test/text", Map.of(), null);
+            assertEquals(503, failed.statusCode());
+            assertEquals("FAULT_INJECTED", objectMapper.readTree(failed.body()).get("code").asText());
+
+            HttpResponse<String> bypass = exchange("GET", "/test/text",
+                    Map.of("X-Mock-Fault", "off"), null);
+            assertEquals(200, bypass.statusCode());
+        } finally {
+            exchange("POST", "/__gateway/fault?reset=true", Map.of(), null);
+        }
+    }
+
+    @Test
+    void statefulStoreSupportsCrud() throws Exception {
+        HttpResponse<String> created = exchange("POST", "/test/store/profiles",
+                Map.of("Content-Type", "application/json"),
+                "{\"profileId\":\"p-1\",\"name\":\"Alice\"}");
+        assertEquals(201, created.statusCode());
+        JsonNode createdBody = objectMapper.readTree(created.body());
+        assertEquals("p-1", createdBody.get("item").get("profileId").asText());
+        assertTrue(createdBody.get("total").asInt() >= 1);
+        HttpResponse<String> list = exchange("GET", "/test/store/profiles", Map.of(), null);
+        assertEquals(200, list.statusCode());
+        assertTrue(objectMapper.readTree(list.body()).get("items").isArray());
+
+        HttpResponse<String> fetched = exchange("GET", "/test/store/profiles/p-1", Map.of(), null);
+        assertEquals("Alice", objectMapper.readTree(fetched.body()).get("item").get("name").asText());
+
+        HttpResponse<String> updated = exchange("PUT", "/test/store/profiles/p-1",
+                Map.of("Content-Type", "application/json"), "{\"name\":\"Bob\"}");
+        assertEquals(200, updated.statusCode());
+        assertEquals("Bob", objectMapper.readTree(updated.body()).get("item").get("name").asText());
+
+        assertEquals(204, exchange("DELETE", "/test/store/profiles/p-1", Map.of(), null).statusCode());
+        HttpResponse<String> missing = exchange("GET", "/test/store/profiles/p-1", Map.of(), null);
+        assertEquals(404, missing.statusCode());
+        assertEquals("STORE_ITEM_NOT_FOUND", objectMapper.readTree(missing.body()).get("code").asText());
+    }
+
+    @Test
+    void proxyForwardsToUpstream() throws Exception {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("X-Upstream", "http://127.0.0.1:" + port);
+        headers.put("X-Request-Id", "proxy-trace");
+        HttpResponse<String> response = exchange("GET", "/test/proxy", headers, null);
+        assertEquals(200, response.statusCode());
+        assertEquals("trace=proxy-trace", response.body());
+    }
+
+    @Test
+    void requestRecordingProducesReplayConfig() throws Exception {
+        exchange("GET", "/test/text", Map.of("X-Request-Id", "rec-trace"), null);
+
+        HttpResponse<String> list = exchange("GET", "/__gateway/requests?q=/test/text&limit=5",
+                Map.of(), null);
+        assertEquals(200, list.statusCode());
+        JsonNode items = objectMapper.readTree(list.body()).get("items");
+        assertTrue(items.size() >= 1);
+        long id = items.get(0).get("id").asLong();
+        assertEquals("/test/text", items.get(0).get("path").asText());
+
+        HttpResponse<String> detail = exchange("GET", "/__gateway/requests/" + id, Map.of(), null);
+        assertEquals(200, detail.statusCode());
+        JsonNode body = objectMapper.readTree(detail.body());
+        assertEquals("rec-trace", body.get("traceId").asText());
+        String yaml = body.get("yaml").asText();
+        assertTrue(yaml.contains("path: /test/text"));
+        assertTrue(yaml.contains("trace=rec-trace"));
+        assertTrue(yaml.contains("methods: [GET]"));
     }
 
     private HttpResponse<String> exchange(String method,

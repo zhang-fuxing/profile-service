@@ -54,6 +54,10 @@ public class GatewayProperties {
 
     private ApiInfo apiInfo = new ApiInfo();
 
+    private Fault fault = new Fault();
+
+    private Recording record = new Recording();
+
     public String getAdminPath() {
         String path = adminPath == null || adminPath.isBlank() ? "/__gateway" : adminPath.trim();
         while (path.length() > 1 && path.endsWith("/")) {
@@ -160,6 +164,115 @@ public class GatewayProperties {
 
     public void setApiInfo(ApiInfo apiInfo) {
         this.apiInfo = apiInfo == null ? new ApiInfo() : apiInfo;
+    }
+
+    public Fault getFault() {
+        return fault;
+    }
+
+    public void setFault(Fault fault) {
+        this.fault = fault == null ? new Fault() : fault;
+    }
+
+    public Recording getRecord() {
+        return record;
+    }
+
+    public void setRecord(Recording record) {
+        this.record = record == null ? new Recording() : record;
+    }
+
+    /** 故障注入：按概率返回错误，或给所有接口叠加延迟；请求头可临时覆盖。 */
+    public static class Fault {
+
+        /** 错误概率 0-1，0 表示关闭。 */
+        private double errorRate;
+
+        /** 固定叠加延迟（毫秒）。 */
+        private long delayMs;
+
+        /** 注入错误时的状态码。 */
+        private int status = 503;
+
+        private String code = "FAULT_INJECTED";
+
+        private String message = "故障注入：本次请求被模拟为失败";
+
+        public double getErrorRate() {
+            return errorRate;
+        }
+
+        public void setErrorRate(double errorRate) {
+            this.errorRate = errorRate;
+        }
+
+        public long getDelayMs() {
+            return delayMs;
+        }
+
+        public void setDelayMs(long delayMs) {
+            this.delayMs = delayMs;
+        }
+
+        public int getStatus() {
+            return status;
+        }
+
+        public void setStatus(int status) {
+            this.status = status;
+        }
+
+        public String getCode() {
+            return code;
+        }
+
+        public void setCode(String code) {
+            this.code = code;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+
+        public void setMessage(String message) {
+            this.message = message;
+        }
+    }
+
+    /** 请求录制配置。 */
+    public static class Recording {
+
+        private boolean enabled = true;
+
+        /** 内存中保留的最大条数。 */
+        private int maxEntries = 200;
+
+        /** 请求体/响应体各自保留的最大字符数。 */
+        private int maxBodyChars = 4000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getMaxEntries() {
+            return maxEntries;
+        }
+
+        public void setMaxEntries(int maxEntries) {
+            this.maxEntries = maxEntries;
+        }
+
+        public int getMaxBodyChars() {
+            return maxBodyChars;
+        }
+
+        public void setMaxBodyChars(int maxBodyChars) {
+            this.maxBodyChars = maxBodyChars;
+        }
     }
 
     /** 访问日志配置。 */

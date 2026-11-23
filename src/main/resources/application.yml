@@ -41,6 +41,18 @@ gateway:
     enabled: true
     slow-threshold-ms: 800
 
+  # 请求录制：管理台可查看最近请求，并一键生成回放配置
+  recording:
+    enabled: true
+    max-entries: 200
+    max-body-chars: 4000
+
+  # 全局故障注入，默认关闭；也可在管理台 /__gateway/fault 运行时调整
+  fault:
+    error-rate: 0
+    delay-ms: 0
+    status: 503
+
   cors:
     allowed-origins: ["*"]
     allowed-methods: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS]

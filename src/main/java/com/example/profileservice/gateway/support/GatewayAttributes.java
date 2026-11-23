@@ -11,6 +11,8 @@ public final class GatewayAttributes {
 
     public static final String START_NANOS = "gateway.startNanos";
 
+    public static final String REQUEST_BODY = "gateway.requestBody";
+
     private GatewayAttributes() {
     }
 }

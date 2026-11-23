@@ -36,6 +36,8 @@ public final class GatewayRequestContext {
 
     private final Map<String, Object> params = new LinkedHashMap<>();
 
+    private final Map<String, Object> storeValues = new LinkedHashMap<>();
+
     public GatewayRequestContext(EndpointDefinition endpoint,
                                  HttpServletRequest request,
                                  Map<String, String> pathVariables,
@@ -110,6 +112,11 @@ public final class GatewayRequestContext {
     /** 已解析的入参表，key 为配置里的参数名。 */
     public Map<String, Object> params() {
         return params;
+    }
+
+    /** 有状态 CRUD 的结果：item / items / count。 */
+    public Map<String, Object> storeValues() {
+        return storeValues;
     }
 
     /**

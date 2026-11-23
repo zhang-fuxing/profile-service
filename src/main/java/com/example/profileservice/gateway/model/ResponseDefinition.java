@@ -43,6 +43,12 @@ public class ResponseDefinition {
     /** 文件流响应。 */
     private FileDefinition file;
 
+    /** 代理透传响应（type=proxy）。 */
+    private ProxyDefinition proxy;
+
+    /** 有状态 CRUD（与响应类型正交）。 */
+    private StoreDefinition store;
+
     /** 重定向地址（type=redirect）。 */
     private String location;
 
@@ -148,6 +154,22 @@ public class ResponseDefinition {
 
     public String getLocation() {
         return location;
+    }
+
+    public ProxyDefinition getProxy() {
+        return proxy;
+    }
+
+    public void setProxy(ProxyDefinition proxy) {
+        this.proxy = proxy;
+    }
+
+    public StoreDefinition getStore() {
+        return store;
+    }
+
+    public void setStore(StoreDefinition store) {
+        this.store = store;
     }
 
     public void setLocation(String location) {

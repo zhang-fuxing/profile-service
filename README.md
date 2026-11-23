@@ -17,6 +17,11 @@
 | 多种响应体 | JSON、XML、文本、文件流（含模板渲染）、原样回显、重定向、空响应 |
 | 内容协商 | 同一路径按 `Accept` 返回 JSON 或 XML（`variants`） |
 | 场景剧本 | 按请求头/参数命中不同响应与延迟，模拟上游故障、慢接口、限流 |
+| 运行时开关 | `POST /__gateway/endpoints/{id}/enabled` 即时停用/启用接口，无需改配置或重启 |
+| 故障注入 | 全局错误率、固定延迟，可按请求头 `X-Mock-Fault` / `X-Mock-Delay-Ms` 强制命中或绕过 |
+| 请求录制 | 环形缓冲记录最近请求（敏感头已脱敏），一键生成可回放的 `endpoints` YAML |
+| 有状态 CRUD | 接口可挂内存 store，支持 list/get/create/update/delete，响应里用 `${store.*}` 引用 |
+| 代理透传 | 配置 `type: proxy` 把请求转发到上游，回写状态码、Content-Type 与关键响应头 |
 | 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；请求头未传在 JSON 里输出 null |
 | 统一错误结构 | 所有错误（含 404/405/406/415）返回 `{code,message,status,path,traceId,timestamp}` |
 | 链路追踪 | `X-Request-Id` 继承 + `X-Trace-Id` 回写 + MDC + 访问日志（慢请求 WARN） |
@@ -49,17 +54,17 @@ profile-service
     │   ├── ProfileServiceApplication.java
     │   └── gateway
     │       ├── config      # 配置模型、YAML 加载、CORS
-    │       ├── core        # 路由快照、匹配、场景选择、执行器
+    │       ├── core        # 路由快照、匹配、场景选择、执行器、运行时开关、请求录制、内存 store
     │       ├── request     # 上下文、参数解析、占位符引擎
-    │       ├── render      # json/xml/text/file/echo/redirect/empty 渲染器
-    │       ├── web         # HandlerMapping/Adapter、trace、管理端点、错误出口
+    │       ├── render      # json/xml/text/file/echo/redirect/empty/proxy 渲染器
+    │       ├── web         # HandlerMapping/Adapter、trace、管理端点、错误出口、响应抓取
     │       ├── openapi     # 配置 → OpenAPI 3.0
-    │       └── support     # 异常、错误体、配置校验
+    │       └── support     # 异常、错误体、配置校验、回放配置生成
     ├── main/resources
     │   ├── application.yml
     │   ├── gateway/endpoints/*.yml   # 接口定义（按业务域拆分）
     │   └── sample/profiles-export.csv
-    └── test  # 23 个端到端用例，真实启动 Tomcat
+    └── test  # 28 个端到端用例，真实启动 Tomcat
 ```
 
 ## 示例接口
@@ -79,6 +84,9 @@ profile-service
 | GET | `/api/v1/headers` | 按名引用请求头，未传输出 `null` |
 | DELETE | `/api/v1/profiles/{profileId}` | 204 空响应 |
 | POST | `/api/v1/login` | 表单入参、敏感字段、Set-Cookie |
+| POST/GET | `/api/v1/todos` | 有状态 CRUD：新增、列出（内存 store） |
+| GET/PUT/DELETE | `/api/v1/todos/{todoId}` | 查询、更新、删除；不存在返回 404 |
+| GET | `/api/v1/proxy/ping` | 代理透传：`X-Upstream` 指定上游，转发 `X-Request-Id` |
 
 ```bash
 # JSON 查询：响应里的 tenantId 来自请求头
@@ -101,12 +109,29 @@ curl -OJ 'http://localhost:3000/api/v1/profiles/export?keyword=vip'
 # 模拟上游故障
 curl -i -H 'X-Scenario: error' 'http://localhost:3000/api/v1/unstable/9'
 
+# 有状态 CRUD
+curl -X POST -H 'Content-Type: application/json' -d '{"title":"first"}' 'http://localhost:3000/api/v1/todos'
+curl 'http://localhost:3000/api/v1/todos'
+
+# 代理透传（上游地址由请求头指定）
+curl -H 'X-Upstream: http://127.0.0.1:3000' -H 'X-Request-Id: demo' 'http://localhost:3000/api/v1/proxy/ping'
+
+# 运行时停用/启用接口
+curl -X POST 'http://localhost:3000/__gateway/endpoints/ping/enabled?enabled=false'
+curl -X POST 'http://localhost:3000/__gateway/endpoints/ping/enabled?enabled=true'
+
+# 故障注入：100% 失败，再重置
+curl -X POST 'http://localhost:3000/__gateway/fault?error-rate=1.0'
+curl -X POST 'http://localhost:3000/__gateway/fault?reset=true'
+
 # 管理端点
 curl 'http://localhost:3000/__gateway/endpoints'
 curl 'http://localhost:3000/__gateway/openapi.json'
+curl 'http://localhost:3000/__gateway/requests?limit=10'
+curl 'http://localhost:3000/__gateway/state'
 ```
 
-管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签过滤、展开入参与场景、触发重载、查看 OpenAPI。配置了 `admin-token` 时，在页面右上角填写令牌即可，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。
+管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签过滤、展开入参与场景、触发重载、查看 OpenAPI；还可以逐个接口启停、调节全局错误率与延迟、浏览最近请求并复制回放 YAML、清空内存数据。配置了 `admin-token` 时，在页面右上角填写令牌即可，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。
 
 ## 配置入口
 
@@ -134,7 +159,7 @@ endpoints:
 
 ## 设计边界
 
-- 本服务面向**接口模拟、契约桩、集成测试联调**；它不是通用反向代理，也不做持久化。
+- 本服务面向**接口模拟、契约桩、集成测试联调**；代理透传只做按接口声明的转发，不做全站反向代理；store 与录制数据都在内存里，不持久化。
 - 配置等同于代码：`file:` 路径、管理端点令牌都需要评审与权限控制。
 - 请求体暂不支持 multipart 文件上传（会被跳过解析）。
 - 查询串同名参数取第一个值。

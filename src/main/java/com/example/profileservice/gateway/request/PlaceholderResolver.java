@@ -140,6 +140,9 @@ public class PlaceholderResolver {
         if (expr.startsWith("path.")) {
             return context.effectiveValue(ParamLocation.PATH, expr.substring("path.".length()));
         }
+        if (expr.startsWith("store.")) {
+            return storeValue(expr.substring("store.".length()), context);
+        }
         if (expr.startsWith("header.")) {
             return context.effectiveValue(ParamLocation.HEADER, expr.substring("header.".length()));
         }
@@ -218,6 +221,20 @@ public class PlaceholderResolver {
 
         Object declared = context.declaredValue(expr);
         return declared;
+    }
+
+    private Object storeValue(String path, GatewayRequestContext context) {
+        Map<String, Object> values = context.storeValues();
+        if (values.containsKey(path)) {
+            return values.get(path);
+        }
+        if (path.startsWith("item.")) {
+            Object item = values.get("item");
+            if (item instanceof Map<?, ?> map) {
+                return map.get(path.substring("item.".length()));
+            }
+        }
+        return null;
     }
 
     private Object toJavaValue(JsonNode node) {

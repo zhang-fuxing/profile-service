@@ -108,6 +108,7 @@
 | 路由类 | `METHOD_NOT_ALLOWED`、`UNSUPPORTED_MEDIA_TYPE`、`NOT_ACCEPTABLE`、`NOT_FOUND` | 匹配语义变化时 |
 | 配置/模板类 | `PLACEHOLDER_NOT_FOUND`、`INVALID_JSON_RESPONSE`、`FILE_NOT_FOUND`、`UNKNOWN_RESPONSE_TYPE` | 新渲染器/新解析能力时 |
 | 基础设施类 | `PAYLOAD_TOO_LARGE`、`DELAY_INTERRUPTED`、`INTERNAL_ERROR` | 框架级保护 |
+| 运行时能力类 | `ENDPOINT_DISABLED`、`FAULT_INJECTED`、`PROXY_ERROR`、`STORE_ITEM_NOT_FOUND`、`STORE_BODY_REQUIRED` | 新增运行时开关/代理/store 能力时 |
 
 新增错误码要求：
 
@@ -152,6 +153,7 @@ public class CsvRenderer implements BodyRenderer {
 ### 7.4 新增管理端点
 
 - 统一放在 `GatewayAdminController`，路径挂在 `${gateway.admin-path}` 下。
+- `@RequestParam` / `@PathVariable` **一律写显式 `name`**：本项目未强制 `-parameters` 编译，靠参数名推断会在运行期绑不到值（曾导致故障注入参数恒为 0）。
 - 必须实现 `requireAdmin`（写操作）或明确只读。
 - 返回结构保持 `Map<String,Object>` + 明确字段名，避免直接返回内部模型（防止后续字段变更破坏调用方）。
 - 控制台页面是 `src/main/resources/gateway/admin-console.html` 单文件（无 CDN、无构建步骤）；新增管理接口时同步更新页面的调用与展示，页面本身不放敏感数据。
@@ -177,6 +179,11 @@ public class CsvRenderer implements BodyRenderer {
 8. 场景命中（状态码/延迟）
 9. 占位符缺失（严格模式 500；默认值兜底；请求头缺失输出 `null`）
 10. 未知路径（统一 404）
+11. 运行时开关（停用后 503 `ENDPOINT_DISABLED`，重新启用恢复）
+12. 故障注入（强制命中返回配置状态码，`X-Mock-Fault: off` 可绕过）
+13. 有状态 CRUD（create 自增 ID、get/update/delete、404）
+14. 代理透传（转发请求头/查询串、回写状态码）
+15. 请求录制（可查到记录并生成 YAML）
 
 ### 8.2 约定
 
@@ -194,13 +201,13 @@ mvn -Dtest=GatewayIntegrationTest test
 
 ## 9. 安全规范
 
-1. **管理端点**：生产必须配置 `admin-token`（`/endpoints`、`/reload`、`/openapi.json` 均校验），或 `admin-enabled: false`；令牌通过环境变量注入，不写进 Git。
+1. **管理端点**：生产必须配置 `admin-token`（`/endpoints`、`/reload`、`/openapi.json`、`/fault`、`/requests`、`/state` 均校验），或 `admin-enabled: false`；令牌通过环境变量注入，不写进 Git。录制内容可能含请求体，务必按敏感级别保护。
 2. **文件响应**：`file.path` 属于受信配置；禁止把外部可控参数直接拼进路径而不加白名单（路径穿越风险）。需要动态目录时使用枚举/白名单校验。
 3. **请求体**：保持 `max-body-bytes` 限制；大文件上传不在能力范围，走专门的文件服务。
 4. **敏感信息**：响应中不要回显 Token、密码；参数标 `sensitive: true`。
 5. **跨域**：默认放开仅限开发；生产收敛 `allowed-origins`，不要同时 `*` + `allow-credentials: true`。
 6. **错误信息**：不要返回堆栈、类名、内部路径；`INTERNAL_ERROR` 只给 traceId。
-7. **依赖升级**：Spring Boot / Jackson 大版本升级需回归 23 条端到端用例，并检查 Jackson 3 API 变化。
+7. **依赖升级**：Spring Boot / Jackson 大版本升级需回归 28 条端到端用例，并检查 Jackson 3 API 变化。
 
 ## 10. 可观测性
 
@@ -257,3 +264,6 @@ test(gateway): cover 406 when accept unsupported
 5. `variants` 不支持按 query 参数切换（只按 Accept）；需要参数切换用 `scenarios`。
 6. 自动热加载依赖文件修改时间，jar 内 classpath 资源只能手动 reload 或重启。
 7. 管理端点无权限体系，只有单一令牌；不要暴露到公网。
+8. store 与请求录制都只在内存：重启丢数据，多实例之间不共享；需要持久化应接 Redis/DB。
+9. 代理透传不做重试、熔断、连接池调优，只适合联调/桩服务；生产反向代理请用网关。
+10. 录制缓冲达到 `max-entries` 后丢最旧记录；请求体/响应体只保留前 `max-body-chars` 个字符。

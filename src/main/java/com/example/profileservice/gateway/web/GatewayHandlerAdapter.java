@@ -1,7 +1,9 @@
 package com.example.profileservice.gateway.web;
 
+import com.example.profileservice.gateway.config.GatewayProperties;
 import com.example.profileservice.gateway.core.GatewayEndpointExecutor;
 import com.example.profileservice.gateway.core.GatewayError;
+import com.example.profileservice.gateway.core.RequestRecorder;
 import com.example.profileservice.gateway.core.RouteMatch;
 import com.example.profileservice.gateway.support.GatewayException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,9 +23,18 @@ public class GatewayHandlerAdapter implements HandlerAdapter {
 
     private final GatewayErrorWriter errorWriter;
 
-    public GatewayHandlerAdapter(GatewayEndpointExecutor executor, GatewayErrorWriter errorWriter) {
+    private final RequestRecorder recorder;
+
+    private final GatewayProperties properties;
+
+    public GatewayHandlerAdapter(GatewayEndpointExecutor executor,
+                                 GatewayErrorWriter errorWriter,
+                                 RequestRecorder recorder,
+                                 GatewayProperties properties) {
         this.executor = executor;
         this.errorWriter = errorWriter;
+        this.recorder = recorder;
+        this.properties = properties;
     }
 
     @Override
@@ -35,17 +46,30 @@ public class GatewayHandlerAdapter implements HandlerAdapter {
     public ModelAndView handle(HttpServletRequest request,
                                HttpServletResponse response,
                                Object handler) throws Exception {
-        if (handler instanceof GatewayError gatewayError) {
-            errorWriter.write(request, response, gatewayError.exception());
-            return null;
+        BoundedResponseCapture capture = null;
+        HttpServletResponse target = response;
+        if (recorder.isEnabled()) {
+            capture = new BoundedResponseCapture(response,
+                    Math.max(1024, properties.getRecord().getMaxBodyChars() * 2));
+            target = capture;
         }
         try {
-            executor.execute((RouteMatch) handler, request, response);
-        } catch (GatewayException ex) {
-            errorWriter.write(request, response, ex);
-        } catch (Exception ex) {
-            errorWriter.writeUnexpected(request, response, ex);
+            if (handler instanceof GatewayError gatewayError) {
+                errorWriter.write(request, target, gatewayError.exception());
+                return null;
+            }
+            try {
+                executor.execute((RouteMatch) handler, request, target);
+            } catch (GatewayException ex) {
+                errorWriter.write(request, target, ex);
+            } catch (Exception ex) {
+                errorWriter.writeUnexpected(request, target, ex);
+            }
+            return null;
+        } finally {
+            if (capture != null) {
+                recorder.record(request, response, capture);
+            }
         }
-        return null;
     }
 }

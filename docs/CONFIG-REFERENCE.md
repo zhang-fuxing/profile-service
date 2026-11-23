@@ -30,6 +30,12 @@
 | `cors.allow-credentials` | bool | `false` | 是否允许携带 Cookie |
 | `cors.max-age` | long | `3600` | 预检缓存秒数 |
 | `api-info.title/version/description` | string | — | OpenAPI 文档信息 |
+| `recording.enabled` | bool | `true` | 是否录制请求（管理台可查看并生成回放 YAML） |
+| `recording.max-entries` | int | `200` | 内存环形缓冲最大条数 |
+| `recording.max-body-chars` | int | `4000` | 请求体/响应体各保留的最大字符数 |
+| `fault.error-rate` | double | `0` | 启动时的全局错误概率（0–1），运行时可改 |
+| `fault.delay-ms` | long | `0` | 全局固定叠加延迟 |
+| `fault.status` / `code` / `message` | int/string | `503` / `FAULT_INJECTED` / 中文文案 | 注入错误时的响应 |
 
 ### 1.1 管理端点
 
@@ -42,6 +48,14 @@
 | `/reload` | POST | 是 | 重新加载并校验配置，失败保留旧快照 |
 | `/openapi.json` | GET | 是 | OpenAPI 3.0 文档 |
 | `/health` | GET | 否 | 探活：状态、接口数、运行时长 |
+| `/endpoints/{id}/enabled?enabled=` | POST | 是 | 运行时启停接口（不写回配置文件，重启失效）；省略参数表示取反 |
+| `/fault` | GET | 是 | 当前故障注入设置 |
+| `/fault?error-rate=&delay-ms=&status=` | POST | 是 | 调整故障注入；`reset=true` 清零 |
+| `/requests?limit=&q=` | GET | 是 | 最近请求列表（`q` 过滤路径/接口 id） |
+| `/requests/{id}` | GET | 是 | 请求详情，含请求/响应与回放 YAML |
+| `/requests` | DELETE | 是 | 清空录制 |
+| `/state` | GET | 是 | 各 store 的条目数与键列表 |
+| `/state` / `/state/{name}` | DELETE | 是 | 清空全部或指定 store |
 
 「鉴权」指 `admin-token` 非空时校验请求头 `X-Admin-Token`。
 
@@ -106,7 +120,7 @@ endpoints:
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `status` | int | 按 type | `redirect` 默认 302，`empty` 默认 204，其余 200 |
-| `type` | enum | `json` | `json` `xml` `text` `file` `echo` `redirect` `empty` |
+| `type` | enum | `json` | `json` `xml` `text` `file` `echo` `redirect` `empty` `proxy` |
 | `content-type` | string | 按 type | 可覆盖，支持占位符 |
 | `charset` | string | `UTF-8` | 文本响应自动补 `charset` |
 | `headers` | map | `{}` | 响应头，值支持占位符；`Set-Cookie` 等可直接写 |
@@ -114,6 +128,8 @@ endpoints:
 | `json` | object | — | 结构化 JSON，字符串值支持占位符 |
 | `xml` | object | — | 结构化 XML，见 2.3.1 |
 | `file` | object | — | 文件流，见 2.4 |
+| `store` | object | — | 有状态 CRUD 操作，见 2.6 |
+| `proxy` | object | — | 代理透传到上游，见 2.7 |
 | `location` | string | — | 重定向地址（`type: redirect` 必填） |
 | `pretty` | bool | `false` | JSON 是否格式化输出 |
 | `variants` | map | `{}` | 媒体类型 → 响应定义，按 `Accept` 选择 |
@@ -168,6 +184,58 @@ xml:
 
 `value` / `matches` / `exists` / `in` 至少配置一个；多个同时配置时是 AND。
 
+### 2.6 `store`（有状态 CRUD）
+
+```yaml
+response:
+  type: json
+  store:
+    name: todos
+    operation: create
+    id-field: id
+  json:
+    code: 0
+    item: "${store.item}"
+    total: "${store.count}"
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `name` | string | 必填 | store 名，进程内全局共享 |
+| `operation` | enum | 必填 | `list` `get` `create` `update` `delete` |
+| `key` | string | 自动 | 定位条目用的键名，按 PATH → QUERY → HEADER → FORM 顺序查找 |
+| `id-field` | string | `id` | `create` 时写入自增 ID 的字段名；请求体已带该字段则沿用 |
+
+行为：
+
+- `create` 请求体必须是 JSON 对象，否则 400 `STORE_BODY_REQUIRED`；未带 `id-field` 时自动填自增 ID。
+- `get` / `update` / `delete` 找不到条目返回 404 `STORE_ITEM_NOT_FOUND`；`update` 用请求体整体覆盖。
+- 操作用于写入上下文，再交给 `json`/`text` 等渲染：`${store.item}` 单条、`${store.items}` 全部、`${store.count}` 数量、`${store.item.<field>}` 单字段。
+- 数据只在内存（`ConcurrentHashMap`），进程重启即清空；管理端 `DELETE /__gateway/state` 可重置。
+
+### 2.7 `proxy`（代理透传）
+
+```yaml
+response:
+  type: proxy
+  proxy:
+    base-url: "http://127.0.0.1:8080"
+    path: /upstream/api
+    timeout-ms: 3000
+    forward-headers: [X-Request-Id]
+    forward-query: true
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `base-url` | string | 必填 | 上游根地址，支持占位符（可按请求头动态指定） |
+| `path` | string | 当前请求 path | 上游路径，支持占位符 |
+| `timeout-ms` | long | `3000` | 连接+读取超时 |
+| `forward-headers` | list | `[]` | 额外透传的请求头；`Content-Type`/`Accept` 自动携带，`Host`/`Content-Length` 等不转发 |
+| `forward-query` | bool | `true` | 是否把当前查询串拼到上游 URL |
+
+上游返回的状态码、`Content-Type`、`Content-Disposition`、`Cache-Control` 会回写；网络异常或超时统一 502 `PROXY_ERROR`。请求方法与方法体原样透传。
+
 ## 3. 占位符
 
 语法 `${表达式}`，支持 `${表达式:-默认值}`。
@@ -193,6 +261,8 @@ xml:
 | `method` / `path` / `queryString` | `${method}` | 请求元信息 |
 | `random:<n>` | `${random:8}` | n 位随机数字（返回数值） |
 | `random-int:<min>,<max>` | `${random-int:100,999}` | 区间随机整数 |
+| `store.item` / `store.items` / `store.count` | `${store.items}` | 当前 store 操作结果：单条/全部/数量 |
+| `store.item.<field>` | `${store.item.title}` | 单条记录字段 |
 | `:-` 默认值 | `${json.nickname:-匿名}` | 解析不到时使用默认值 |
 
 规则：
@@ -212,6 +282,7 @@ xml:
 - 响应体与类型匹配：`json`/`xml` 需有 `json`/`xml`/`body`，`file` 需 `file.path`，`redirect` 需 `location`
 - XML 顶层单键、元素名合法
 - 场景必须有 `when`
+- `store` 必须有 `name` 与合法 `operation`；`proxy` 必须有 `base-url`
 - 占位符：括号配对、命名空间合法、未声明参数名报错
 - 条件至少有一个判定字段
 

@@ -90,3 +90,117 @@ endpoints:
           username: "${form.username}"
           displayName: "${form.username}"
           loginAt: "${now:yyyy-MM-dd HH:mm:ss}"
+
+  # ---- 有状态 CRUD：内存 Map，进程重启即清空，可通过 DELETE /__gateway/state 重置 ----
+  - id: todo-create
+    path: /api/v1/todos
+    methods: [POST]
+    consumes: [application/json]
+    produces: [application/json]
+    description: 新增待办，未带 id 时自动分配自增 ID
+    tags: [store]
+    request:
+      body-required: true
+    response:
+      status: 201
+      type: json
+      store:
+        name: todos
+        operation: create
+        id-field: id
+      json:
+        code: 0
+        item: "${store.item}"
+        total: "${store.count}"
+
+  - id: todo-list
+    path: /api/v1/todos
+    methods: [GET]
+    produces: [application/json]
+    description: 列出全部待办
+    tags: [store]
+    response:
+      type: json
+      store:
+        name: todos
+        operation: list
+      json:
+        code: 0
+        total: "${store.count}"
+        items: "${store.items}"
+
+  - id: todo-get
+    path: /api/v1/todos/{todoId}
+    methods: [GET]
+    produces: [application/json]
+    description: 按 ID 查询待办，不存在返回 404
+    tags: [store]
+    request:
+      params:
+        - name: todoId
+          in: PATH
+          required: true
+    response:
+      type: json
+      store:
+        name: todos
+        operation: get
+        key: todoId
+      json:
+        code: 0
+        item: "${store.item}"
+
+  - id: todo-update
+    path: /api/v1/todos/{todoId}
+    methods: [PUT]
+    consumes: [application/json]
+    produces: [application/json]
+    description: 覆盖更新待办
+    tags: [store]
+    request:
+      body-required: true
+      params:
+        - name: todoId
+          in: PATH
+          required: true
+    response:
+      type: json
+      store:
+        name: todos
+        operation: update
+        key: todoId
+      json:
+        code: 0
+        item: "${store.item}"
+
+  - id: todo-delete
+    path: /api/v1/todos/{todoId}
+    methods: [DELETE]
+    description: 删除待办
+    tags: [store]
+    request:
+      params:
+        - name: todoId
+          in: PATH
+          required: true
+    response:
+      status: 204
+      type: empty
+      store:
+        name: todos
+        operation: delete
+        key: todoId
+
+  # ---- 代理透传：调用方通过 X-Upstream 指定目标服务地址 ----
+  - id: proxy-ping
+    path: /api/v1/proxy/ping
+    methods: [GET]
+    description: 透传到上游，转发 X-Request-Id 请求头
+    tags: [proxy]
+    response:
+      type: proxy
+      proxy:
+        base-url: "${header.X-Upstream}"
+        path: /api/v1/ping
+        timeout-ms: 2000
+        forward-headers: [X-Request-Id]

@@ -47,6 +47,7 @@ public class GatewayRequestContextFactory {
         byte[] rawBody = null;
         if (!form && hasBody(request) && !isMultipart(mediaType)) {
             rawBody = readBody(request);
+            request.setAttribute(GatewayAttributes.REQUEST_BODY, rawBody);
         }
 
         JsonNode json = null;

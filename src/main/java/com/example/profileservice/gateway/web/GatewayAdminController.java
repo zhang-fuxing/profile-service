@@ -2,11 +2,15 @@ package com.example.profileservice.gateway.web;
 
 import com.example.profileservice.gateway.config.GatewayProperties;
 import com.example.profileservice.gateway.core.GatewayRegistry;
+import com.example.profileservice.gateway.core.RequestRecorder;
+import com.example.profileservice.gateway.core.RuntimeControls;
+import com.example.profileservice.gateway.core.StateStore;
 import com.example.profileservice.gateway.model.EndpointDefinition;
 import com.example.profileservice.gateway.model.ParamDefinition;
 import com.example.profileservice.gateway.model.ScenarioDefinition;
 import com.example.profileservice.gateway.openapi.OpenApiBuilder;
 import com.example.profileservice.gateway.support.GatewayException;
+import com.example.profileservice.gateway.support.ReplayConfigGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -15,9 +19,12 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
@@ -54,14 +61,26 @@ public class GatewayAdminController {
 
     private final OpenApiBuilder openApiBuilder;
 
+    private final RuntimeControls runtimeControls;
+
+    private final RequestRecorder requestRecorder;
+
+    private final StateStore stateStore;
+
     private final String consoleHtml;
 
     public GatewayAdminController(GatewayRegistry registry,
                                   GatewayProperties properties,
-                                  OpenApiBuilder openApiBuilder) {
+                                  OpenApiBuilder openApiBuilder,
+                                  RuntimeControls runtimeControls,
+                                  RequestRecorder requestRecorder,
+                                  StateStore stateStore) {
         this.registry = registry;
         this.properties = properties;
         this.openApiBuilder = openApiBuilder;
+        this.runtimeControls = runtimeControls;
+        this.requestRecorder = requestRecorder;
+        this.stateStore = stateStore;
         this.consoleHtml = readConsole();
     }
 
@@ -149,6 +168,179 @@ public class GatewayAdminController {
         }
     }
 
+    @GetMapping("/requests")
+    public Map<String, Object> requests(
+            @RequestParam(name = "limit", defaultValue = "20") int limit,
+            @RequestParam(name = "q", required = false) String q,
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        int size = Math.min(Math.max(1, limit), 200);
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (RequestRecorder.RequestRecord record : requestRecorder.list(size, q)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", record.id());
+            item.put("at", record.at().toString());
+            item.put("method", record.method());
+            item.put("path", record.path());
+            item.put("query", record.query());
+            item.put("endpointId", record.endpointId());
+            item.put("status", record.status());
+            item.put("durationMs", record.durationMs());
+            item.put("responsePreview", preview(record.responseBody()));
+            items.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", requestRecorder.size());
+        result.put("items", items);
+        return result;
+    }
+
+    @GetMapping("/requests/{id}")
+    public Map<String, Object> requestDetail(
+            @PathVariable("id") long id,
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        RequestRecorder.RequestRecord record = requestRecorder.find(id);
+        if (record == null) {
+            throw new GatewayException(404, "REQUEST_NOT_FOUND", "录制记录不存在: " + id);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", record.id());
+        result.put("at", record.at().toString());
+        result.put("traceId", record.traceId());
+        result.put("method", record.method());
+        result.put("path", record.path());
+        result.put("query", record.query());
+        result.put("endpointId", record.endpointId());
+        result.put("status", record.status());
+        result.put("durationMs", record.durationMs());
+        result.put("requestHeaders", record.requestHeaders());
+        result.put("requestBody", record.requestBody());
+        result.put("responseContentType", record.responseContentType());
+        result.put("responseBody", record.responseBody());
+        result.put("yaml", ReplayConfigGenerator.generate(record));
+        return result;
+    }
+
+    @DeleteMapping("/requests")
+    public Map<String, Object> clearRequests(
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        requestRecorder.clear();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("cleared", true);
+        return result;
+    }
+
+    private String preview(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        return text.length() <= 200 ? text : text.substring(0, 200) + "...";
+    }
+
+    @GetMapping("/state")
+    public Map<String, Object> state(
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("stores", stateStore.sizes());
+        return result;
+    }
+
+    @DeleteMapping("/state")
+    public Map<String, Object> clearState(
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        stateStore.clearAll();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("cleared", true);
+        return result;
+    }
+
+    @DeleteMapping("/state/{name}")
+    public Map<String, Object> clearStore(
+            @PathVariable("name") String name,
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("cleared", stateStore.clear(name));
+        result.put("store", name);
+        return result;
+    }
+
+    @PostMapping("/endpoints/{id}/enabled")
+    public Map<String, Object> toggleEndpoint(
+            @PathVariable("id") String id,
+            @RequestParam(name = "enabled", required = false) Boolean enabled,
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        EndpointDefinition endpoint = null;
+        for (EndpointDefinition candidate : registry.snapshot().endpoints()) {
+            if (id.equals(candidate.getId())) {
+                endpoint = candidate;
+                break;
+            }
+        }
+        if (endpoint == null) {
+            throw new GatewayException(404, "ENDPOINT_NOT_FOUND", "接口不存在: " + id);
+        }
+        boolean target = enabled != null
+                ? enabled
+                : !runtimeControls.isEnabled(id, endpoint.isEnabled());
+        runtimeControls.setEnabled(id, target);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("enabled", target);
+        result.put("runtimeOnly", true);
+        return result;
+    }
+
+    @GetMapping("/fault")
+    public Map<String, Object> fault(
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        return faultView(runtimeControls.fault());
+    }
+
+    @PostMapping("/fault")
+    public Map<String, Object> updateFault(
+            @RequestParam(name = "error-rate", required = false) Double errorRate,
+            @RequestParam(name = "delay-ms", required = false) Long delayMs,
+            @RequestParam(name = "status", required = false) Integer status,
+            @RequestParam(name = "reset", required = false) Boolean reset,
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        if (Boolean.TRUE.equals(reset)) {
+            runtimeControls.resetFault(properties);
+            return faultView(runtimeControls.fault());
+        }
+        double rate = errorRate == null ? runtimeControls.fault().errorRate() : errorRate;
+        long delay = delayMs == null ? runtimeControls.fault().delayMs() : delayMs;
+        int code = status == null ? runtimeControls.fault().status() : status;
+        if (rate < 0 || rate > 1) {
+            throw new GatewayException(400, "INVALID_FAULT", "error-rate 必须在 0-1 之间");
+        }
+        if (delay < 0) {
+            throw new GatewayException(400, "INVALID_FAULT", "delay-ms 不能为负数");
+        }
+        if (code < 400 || code > 599) {
+            throw new GatewayException(400, "INVALID_FAULT", "status 必须是 4xx/5xx");
+        }
+        runtimeControls.updateFault(rate, delay, code);
+        return faultView(runtimeControls.fault());
+    }
+
+    private Map<String, Object> faultView(RuntimeControls.FaultSettings settings) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("errorRate", settings.errorRate());
+        result.put("delayMs", settings.delayMs());
+        result.put("status", settings.status());
+        result.put("code", settings.code());
+        result.put("message", settings.message());
+        return result;
+    }
+
     private void requireAdmin(String adminToken) {
         String expected = properties.getAdminToken();
         if (expected == null || expected.isBlank()) {
@@ -169,6 +361,7 @@ public class GatewayAdminController {
         item.put("path", endpoint.getPath());
         item.put("methods", endpoint.getMethods().isEmpty() ? List.of("*") : endpoint.getMethods());
         item.put("enabled", endpoint.isEnabled());
+        item.put("runtimeEnabled", runtimeControls.isEnabled(endpoint.getId(), endpoint.isEnabled()));
         if (endpoint.getDescription() != null) {
             item.put("description", endpoint.getDescription());
         }

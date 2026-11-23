@@ -8,6 +8,7 @@ import com.example.profileservice.gateway.model.ParamDefinition;
 import com.example.profileservice.gateway.model.ParamLocation;
 import com.example.profileservice.gateway.model.ResponseDefinition;
 import com.example.profileservice.gateway.model.ScenarioDefinition;
+import com.example.profileservice.gateway.model.StoreDefinition;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
@@ -38,13 +39,16 @@ public class ConfigValidator {
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE");
 
     private static final Set<String> RESPONSE_TYPES =
-            Set.of("json", "xml", "text", "file", "echo", "redirect", "empty");
+            Set.of("json", "xml", "text", "file", "echo", "redirect", "empty", "proxy");
+
+    private static final Set<String> STORE_OPERATIONS =
+            Set.of("list", "get", "create", "update", "delete");
 
     private static final Set<String> CONDITION_SOURCES =
             Set.of("header", "query", "path", "cookie", "form", "json", "body");
 
     private static final Set<String> NAMESPACES =
-            Set.of("params", "query", "path", "header", "cookie", "form", "json", "endpoint");
+            Set.of("params", "query", "path", "header", "cookie", "form", "json", "endpoint", "store");
 
     private static final Set<String> BUILTINS =
             Set.of("uuid", "seq", "now", "timestamp", "traceId", "trace-id", "body",
@@ -316,13 +320,47 @@ public class ConfigValidator {
                     errors.add(label + ": 需要配置 location");
                 }
             }
+            case "proxy" -> {
+                if (response.getProxy() == null || isBlank(response.getProxy().getBaseUrl())) {
+                    errors.add(label + ": 需要配置 proxy.base-url");
+                } else {
+                    checkPlaceholders(response.getProxy().getBaseUrl(), label + ".proxy.base-url", knownNames, errors);
+                    checkPlaceholders(response.getProxy().getPath(), label + ".proxy.path", knownNames, errors);
+                    if (response.getProxy().getTimeoutMs() < 200) {
+                        errors.add(label + ": proxy.timeout-ms 不能小于 200");
+                    }
+                }
+                if (response.getJson() != null || response.getXml() != null
+                        || (response.getBody() != null && !response.getBody().isBlank())) {
+                    errors.add(label + ": proxy 响应由上游决定，不能再配置 body/json/xml");
+                }
+            }
             default -> {
                 // text / echo / empty 不需要额外校验
             }
         }
 
+        if (response.getStore() != null) {
+            validateStore(response.getStore(), label + ".store", errors);
+        }
+
         checkPlaceholders(response.getBody(), label + ".body", knownNames, errors);
         checkPlaceholders(response.getLocation(), label + ".location", knownNames, errors);
+    }
+
+    private void validateStore(StoreDefinition store, String where, List<String> errors) {
+        if (isBlank(store.getName())) {
+            errors.add(where + ": 缺少 name");
+        }
+        String operation = store.getOperation() == null
+                ? "list" : store.getOperation().trim().toLowerCase(Locale.ROOT);
+        if (!STORE_OPERATIONS.contains(operation)) {
+            errors.add(where + ": 不支持的操作 " + store.getOperation() + "，可用 " + STORE_OPERATIONS);
+        }
+        if (("get".equals(operation) || "update".equals(operation) || "delete".equals(operation))
+                && isBlank(store.getKey())) {
+            errors.add(where + ": " + operation + " 需要配置 key（定位参数名）");
+        }
     }
 
     private void validateCondition(ConditionDefinition condition, String where, List<String> errors) {

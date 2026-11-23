@@ -107,6 +107,54 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button:disabled { opacity: .55; cursor: default; }
   .hint { color: var(--muted); font-size: 12px; }
+  .fault-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    background: #fff;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .fault-box input {
+    width: 64px;
+    padding: 4px 6px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font: inherit;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 26px 0 10px;
+  }
+  .section-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .section-head input[type="search"] {
+    flex: 1;
+    min-width: 200px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: inherit;
+  }
+  #req-detail {
+    display: none;
+    margin-top: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    white-space: pre-wrap;
+    word-break: break-all;
+    font: 12px/1.7 ui-monospace, Consolas, monospace;
+    max-height: 460px;
+    overflow: auto;
+  }
+  #req-detail.show { display: block; }
   table {
     width: 100%;
     border-collapse: collapse;
@@ -227,6 +275,14 @@
     <button id="refresh" class="primary">刷新列表</button>
     <button id="reload">重新加载配置</button>
     <button id="openapi">查看 OpenAPI</button>
+    <span class="fault-box">
+      故障注入
+      <label>错误率 <input id="fault-rate" type="number" min="0" max="1" step="0.05" value="0"></label>
+      <label>延迟 <input id="fault-delay" type="number" min="0" step="100" value="0"> ms</label>
+      <button id="fault-apply">应用</button>
+      <button id="fault-reset">重置</button>
+    </span>
+    <button id="state-clear">清空内存数据</button>
   </div>
   <div class="hint" style="margin-bottom:10px">点击任意行可展开入参与场景详情；重载失败时服务继续使用旧配置。</div>
 
@@ -246,6 +302,30 @@
     <tbody id="rows"></tbody>
   </table>
   <div id="empty" class="empty" hidden>没有匹配的接口</div>
+
+  <div class="section-head">
+    <h2>请求记录</h2>
+    <input id="req-search" type="search" placeholder="按路径或接口 id 过滤…">
+    <button id="req-refresh">刷新记录</button>
+    <button id="req-clear">清空记录</button>
+    <button id="req-copy" hidden>复制 YAML</button>
+    <span id="req-count" class="hint"></span>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:72px">时间</th>
+        <th style="width:78px">方法</th>
+        <th>路径</th>
+        <th style="width:80px">状态</th>
+        <th style="width:80px">耗时</th>
+        <th style="width:180px">命中接口</th>
+        <th>响应预览</th>
+      </tr>
+    </thead>
+    <tbody id="req-rows"></tbody>
+  </table>
+  <div id="req-detail"></div>
 </main>
 
 <div id="toast"></div>
@@ -274,10 +354,22 @@
     statCost: document.getElementById('stat-cost'),
     statLoaded: document.getElementById('stat-loaded'),
     statSources: document.getElementById('stat-sources'),
-    toast: document.getElementById('toast')
+    toast: document.getElementById('toast'),
+    faultRate: document.getElementById('fault-rate'),
+    faultDelay: document.getElementById('fault-delay'),
+    faultApply: document.getElementById('fault-apply'),
+    faultReset: document.getElementById('fault-reset'),
+    stateClear: document.getElementById('state-clear'),
+    reqSearch: document.getElementById('req-search'),
+    reqRows: document.getElementById('req-rows'),
+    reqRefresh: document.getElementById('req-refresh'),
+    reqClear: document.getElementById('req-clear'),
+    reqCopy: document.getElementById('req-copy'),
+    reqCount: document.getElementById('req-count'),
+    reqDetail: document.getElementById('req-detail')
   };
 
-  var state = { endpoints: [], filter: '', expanded: {} };
+  var state = { endpoints: [], filter: '', expanded: {}, requests: [], reqFilter: '', yaml: '' };
   var toastTimer = null;
 
   function esc(value) {
@@ -380,7 +472,10 @@
         ? '<div>' + endpoint.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>'
         : '') +
       '</td>' +
-      '<td class="actions"><button data-copy="' + esc(endpoint.path) + '">复制路径</button></td>' +
+      '<td class="actions">' +
+      '<button data-toggle="' + esc(endpoint.id) + '" data-enabled="' + (endpoint.runtimeEnabled === false) + '">' +
+      (endpoint.runtimeEnabled === false ? '启用' : '停用') + '</button>' +
+      '<button data-copy="' + esc(endpoint.path) + '">复制路径</button></td>' +
       '</tr>';
     if (state.expanded[index]) {
       row += '<tr class="detail" id="' + detailId + '"><td colspan="8"><div class="detail-inner">' +
@@ -477,7 +572,123 @@
     }
   }
 
+  async function loadFault() {
+    try {
+      var data = await api('/fault');
+      els.faultRate.value = data.errorRate;
+      els.faultDelay.value = data.delayMs;
+    } catch (err) {
+      /* 令牌未填时不打扰用户 */
+    }
+  }
+
+  async function applyFault(reset) {
+    try {
+      var query = reset
+        ? '?reset=true'
+        : '?error-rate=' + encodeURIComponent(els.faultRate.value || '0')
+          + '&delay-ms=' + encodeURIComponent(els.faultDelay.value || '0');
+      var data = await api('/fault' + query, { method: 'POST' });
+      els.faultRate.value = data.errorRate;
+      els.faultDelay.value = data.delayMs;
+      showError(null);
+      toast('故障注入：错误率 ' + data.errorRate + '，延迟 ' + data.delayMs + 'ms');
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function toggleEndpoint(id, enabled) {
+    try {
+      await api('/endpoints/' + encodeURIComponent(id) + '/enabled?enabled=' + enabled, { method: 'POST' });
+      toast((enabled ? '已启用：' : '已停用：') + id);
+      await load();
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function loadRequests() {
+    try {
+      var query = '?limit=30' + (state.reqFilter ? '&q=' + encodeURIComponent(state.reqFilter) : '');
+      var data = await api('/requests' + query);
+      state.requests = data.items || [];
+      els.reqCount.textContent = '共 ' + data.total + ' 条，显示 ' + state.requests.length + ' 条';
+      renderRequests();
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  function renderRequests() {
+    els.reqRows.innerHTML = state.requests.map(function (r) {
+      var time = String(r.at || '').replace('T', ' ').replace(/\..*$/, '').slice(11);
+      return '<tr class="item" data-req="' + esc(r.id) + '">' +
+        '<td class="muted">' + esc(time) + '</td>' +
+        '<td>' + methodBadges([r.method]) + '</td>' +
+        '<td class="path">' + esc(r.path) + (r.query ? '?<span class="muted">' + esc(r.query) + '</span>' : '') + '</td>' +
+        '<td>' + esc(r.status) + '</td>' +
+        '<td>' + esc(r.durationMs) + ' ms</td>' +
+        '<td class="mono">' + esc(r.endpointId || '-') + '</td>' +
+        '<td class="muted">' + esc((r.responsePreview || '').slice(0, 60)) + '</td></tr>';
+    }).join('');
+  }
+
+  async function showRequest(id) {
+    try {
+      var d = await api('/requests/' + id);
+      state.yaml = d.yaml || '';
+      var headerLines = Object.keys(d.requestHeaders || {}).map(function (key) {
+        return '  ' + key + ': ' + d.requestHeaders[key];
+      }).join('\n');
+      els.reqDetail.textContent =
+        d.method + ' ' + d.path + (d.query ? '?' + d.query : '') + '\n' +
+        'traceId: ' + d.traceId + '\n' +
+        '命中接口: ' + (d.endpointId || '-') + '\n' +
+        '耗时: ' + d.durationMs + 'ms\n\n' +
+        '请求头:\n' + (headerLines || '  (无)') + '\n\n' +
+        '请求体:\n' + (d.requestBody || '(空)') + '\n\n' +
+        '响应 (' + d.status + ', ' + (d.responseContentType || '-') + '):\n' + (d.responseBody || '(空)') +
+        '\n\n---- 回放配置 ----\n' + state.yaml;
+      els.reqDetail.classList.add('show');
+      els.reqCopy.hidden = false;
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function clearRequests() {
+    try {
+      await api('/requests', { method: 'DELETE' });
+      state.requests = [];
+      els.reqDetail.classList.remove('show');
+      els.reqCopy.hidden = true;
+      await loadRequests();
+      toast('请求记录已清空');
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function clearState() {
+    if (!window.confirm('清空所有有状态 CRUD 的内存数据？')) {
+      return;
+    }
+    try {
+      await api('/state', { method: 'DELETE' });
+      toast('内存数据已清空');
+    } catch (err) {
+      showError(err);
+    }
+  }
+
   els.rows.addEventListener('click', function (event) {
+    var toggle = event.target.closest('[data-toggle]');
+    if (toggle) {
+      event.stopPropagation();
+      toggleEndpoint(toggle.getAttribute('data-toggle'), toggle.getAttribute('data-enabled') === 'true');
+      return;
+    }
     var copy = event.target.closest('[data-copy]');
     if (copy) {
       event.stopPropagation();
@@ -500,6 +711,25 @@
   els.reload.addEventListener('click', reload);
   els.openapi.addEventListener('click', openApi);
 
+  els.faultApply.addEventListener('click', function () { applyFault(false); });
+  els.faultReset.addEventListener('click', function () { applyFault(true); });
+  els.stateClear.addEventListener('click', clearState);
+  els.reqRefresh.addEventListener('click', loadRequests);
+  els.reqClear.addEventListener('click', clearRequests);
+  els.reqSearch.addEventListener('input', function () {
+    state.reqFilter = els.reqSearch.value.trim();
+    loadRequests();
+  });
+  els.reqRows.addEventListener('click', function (event) {
+    var row = event.target.closest('tr.item');
+    if (row) showRequest(row.getAttribute('data-req'));
+  });
+  els.reqCopy.addEventListener('click', function () {
+    if (navigator.clipboard && state.yaml) {
+      navigator.clipboard.writeText(state.yaml).then(function () { toast('回放配置已复制到剪贴板'); });
+    }
+  });
+
   els.token.value = sessionStorage.getItem(TOKEN_KEY) || '';
   els.token.addEventListener('change', function () {
     sessionStorage.setItem(TOKEN_KEY, els.token.value.trim());
@@ -509,6 +739,8 @@
 
   load();
   health();
+  loadFault();
+  loadRequests();
 })();
 </script>
 </body>

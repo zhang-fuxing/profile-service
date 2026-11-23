@@ -180,6 +180,104 @@ endpoints:
         fallback: "${header.X-Absent:-fallback}"
         declared: "${params.X-Tenant-Id}"
 
+  - id: test-store-create
+    path: /test/store/profiles
+    methods: [POST]
+    consumes: [application/json]
+    produces: [application/json]
+    request:
+      body-required: true
+    response:
+      status: 201
+      type: json
+      store:
+        name: profiles
+        operation: create
+        id-field: profileId
+      json:
+        code: 0
+        item: "${store.item}"
+        total: "${store.count}"
+
+  - id: test-store-list
+    path: /test/store/profiles
+    methods: [GET]
+    produces: [application/json]
+    response:
+      type: json
+      store:
+        name: profiles
+        operation: list
+      json:
+        code: 0
+        total: "${store.count}"
+        items: "${store.items}"
+
+  - id: test-store-get
+    path: /test/store/profiles/{profileId}
+    methods: [GET]
+    produces: [application/json]
+    request:
+      params:
+        - name: profileId
+          in: PATH
+          required: true
+    response:
+      type: json
+      store:
+        name: profiles
+        operation: get
+        key: profileId
+      json:
+        code: 0
+        item: "${store.item}"
+
+  - id: test-store-update
+    path: /test/store/profiles/{profileId}
+    methods: [PUT]
+    consumes: [application/json]
+    produces: [application/json]
+    request:
+      body-required: true
+    response:
+      type: json
+      store:
+        name: profiles
+        operation: update
+        key: profileId
+      json:
+        code: 0
+        item: "${store.item}"
+
+  - id: test-store-delete
+    path: /test/store/profiles/{profileId}
+    methods: [DELETE]
+    request:
+      params:
+        - name: profileId
+          in: PATH
+          required: true
+    response:
+      status: 204
+      type: empty
+      store:
+        name: profiles
+        operation: delete
+        key: profileId
+
+  - id: test-proxy
+    path: /test/proxy
+    methods: [GET, POST]
+    request:
+      body-required: false
+    response:
+      type: proxy
+      proxy:
+        base-url: "${header.X-Upstream}"
+        path: /test/text
+        timeout-ms: 2000
+        forward-headers: [X-Request-Id]
+
   - id: test-form
     path: /test/form
     methods: [POST]

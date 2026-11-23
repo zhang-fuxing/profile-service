@@ -19,6 +19,7 @@
 ├────────────────────────────────────────────────────────────┤
 │ core        RouteMatcher / ScenarioSelector / Executor      │
 │             GatewayRegistry（路由快照 + 热加载）              │
+│             RuntimeControls / RequestRecorder / StateStore   │
 ├────────────────────────────────────────────────────────────┤
 │ request     RequestContext / ParamResolver / Placeholder    │
 ├────────────────────────────────────────────────────────────┤
@@ -46,12 +47,15 @@ Tomcat
              └─ 命中：返回 RouteMatch（路由 + 路径变量）
       → GatewayHandlerAdapter
           → GatewayEndpointExecutor
+              0. RuntimeControls：接口开关 → 故障注入（可选延迟/错误）
               1. RequestContextFactory：解析查询串/头/Cookie/表单/请求体（限 2MB）
               2. ParamResolver：默认值 → 必填 → 正则/长度/范围 → 类型转换
               3. ScenarioSelector：场景命中 → Accept 选变体 → 得出响应与延迟
-              4. 写状态码、响应头、Content-Type
-              5. BodyRenderer 输出响应体
-              6. flush
+              4. StoreExecutor：list/get/create/update/delete 写入请求级 store 结果
+              5. 写状态码、响应头、Content-Type
+              6. BodyRenderer 输出响应体（proxy 类型在此发起上游调用）
+              7. flush
+          → 录制：ResponseCapture 包裹响应，finally 交给 RequestRecorder
 ```
 
 关键点：参数校验失败、文件不存在、占位符缺失等异常都在 **Adapter 内**被 `GatewayErrorWriter` 输出为统一 `ApiError`。原因见第 5 节。
@@ -96,7 +100,8 @@ Tomcat
 - `ConfigValidator`：校验必填项、枚举、正则/日期格式、路由冲突（`{id}` 与 `{profileId}` 视作同一路径）、占位符命名空间、响应体完整性。失败时 `fail-fast=true` 直接阻止启动。
 - `GatewayRegistry`：把校验后的配置编译成 `Route` 列表，整体替换 `AtomicReference<Snapshot>`。
 - 热加载：`POST /__gateway/reload`（可配令牌）；`reload-interval-seconds > 0` 时后台线程比较「文件指纹」自动重载。校验失败保留旧快照，线上不受影响。
-- 管理控制台：`GET /__gateway`、`/__gateway/ui` 返回 `gateway/admin-console.html` 单文件页面，前端直接调用 `/endpoints`、`/reload`、`/openapi.json`、`/health`。页面本身不含数据、不做鉴权；数据接口仍校验 `X-Admin-Token`，令牌保存在浏览器 `sessionStorage`，不进入 URL。
+- 管理控制台：`GET /__gateway`、`/__gateway/ui` 返回 `gateway/admin-console.html` 单文件页面，前端直接调用 `/endpoints`、`/reload`、`/openapi.json`、`/health`、`/fault`、`/requests`、`/state`。页面本身不含数据、不做鉴权；数据接口仍校验 `X-Admin-Token`，令牌保存在浏览器 `sessionStorage`，不进入 URL。
+- 运行时状态与配置分离：接口开关（`RuntimeControls`）、故障参数、录制缓冲、store 都在内存，`/reload` 只替换路由快照，不会清掉这些运行时状态。
 
 快照不可变 + 整体替换，保证请求线程看到的路由集合一致，不会出现半新半旧。
 
@@ -118,8 +123,10 @@ String defaultContentType();   // 默认 Content-Type，可为 null
 void render(def, context, response);
 ```
 
-已注册：`json`、`xml`、`text`、`file`、`echo`、`redirect`、`empty`。
+已注册：`json`、`xml`、`text`、`file`、`echo`、`redirect`、`empty`、`proxy`。
 新增类型 = 新增一个 `@Component` 实现，`ResponseRendererRegistry` 自动收录；重复 type 启动即报错。
+
+`proxy` 用 JDK `HttpClient` 发起请求，方法/请求体原样透传，只回写安全且必要的响应头；`store` 不是渲染器，它在渲染前修改上下文（`store.item` 等），因此任何响应类型都能配合使用。
 
 `variants` 内容协商在 `ScenarioSelector` 内完成，变体只写差异，状态码/公共响应头从外层继承（`ResponseDefinitions.inherit`）。
 
@@ -141,6 +148,7 @@ void render(def, context, response);
 - 框架级：`METHOD_NOT_ALLOWED`、`UNSUPPORTED_MEDIA_TYPE`、`NOT_ACCEPTABLE`、`NOT_FOUND`、`PAYLOAD_TOO_LARGE`
 - 参数级：`PARAM_REQUIRED`、`PARAM_PATTERN`、`PARAM_LENGTH`、`PARAM_RANGE`、`PARAM_TYPE`、`HEADER_REQUIRED`
 - 配置/运行级：`PLACEHOLDER_NOT_FOUND`、`INVALID_JSON_RESPONSE`、`FILE_NOT_FOUND`、`UNKNOWN_RESPONSE_TYPE`、`INTERNAL_ERROR`
+- 运行时能力：`ENDPOINT_DISABLED`、`FAULT_INJECTED`、`ENDPOINT_NOT_FOUND`、`INVALID_FAULT`、`REQUEST_NOT_FOUND`、`STORE_ITEM_NOT_FOUND`、`STORE_BODY_REQUIRED`、`STORE_KEY_REQUIRED`、`INVALID_STORE`、`PROXY_ERROR`、`INVALID_PROXY`
 
 ## 10. 并发与线程安全
 
@@ -148,12 +156,16 @@ void render(def, context, response);
 - `RequestContext` 与参数表为请求级对象。
 - `ConfigValidator` 在启动期单线程执行；reload 加锁串行。
 - 渲染器无状态，唯一可变字段是占位符的 `seq`（`AtomicLong`）。
+- `RuntimeControls`：开关是 `ConcurrentHashMap`，故障设置用 `volatile` 整体替换；调整无需加锁。
+- `RequestRecorder`：`ArrayDeque` 加锁保护，写满丢最旧；`BoundedResponseCapture` 只保留前 N 字符，避免大响应占内存。
+- `StateStore`：每个 store 一个 `ConcurrentHashMap` + `AtomicLong`，跨请求可见；只保证单条操作原子，不支持事务。
 
 ## 11. 后续扩展路线
 
-1. **反向代理/录制回放**：新增 `proxy` 渲染器，把请求转发到真实上游并录制响应。
-2. **鉴权插件**：`request.auth`（API Key/HMAC/JWT），在 ParamResolver 之前执行。
-3. **限流与故障注入**：按接口 QPS、按比例返回 429/超时。
+1. ~~**反向代理/录制回放**~~（已实现：`proxy` 渲染器 + `RequestRecorder` + 回放 YAML 生成）
+2. ~~**限流与故障注入**~~（故障注入已实现；按接口 QPS 限流仍待做）
+3. **鉴权插件**：`request.auth`（API Key/HMAC/JWT），在 ParamResolver 之前执行。
 4. **配置来源外置**：Nacos/Apollo/数据库，替换 `EndpointConfigLoader` 即可。
 5. **OpenAPI 导入**：把现有 OpenAPI 转成内部模型，降低接入成本。
 6. **多环境配置**：`application-dev/test/prod.yml` 覆盖 `endpoint-files`，敏感接口默认关闭管理端点。
+7. **录制落盘**：把回放 YAML 直接写入 `file:./config` 目录，形成“录制即新增接口”的闭环。
