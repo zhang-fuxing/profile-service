@@ -1,0 +1,289 @@
+package com.example.profileservice;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 端到端测试：真实启动 Tomcat，用 JDK HttpClient 走完整链路（路由 → 参数 → 场景 → 渲染）。
+ * 不依赖 MockMvc，避免框架测试工具版本差异，同时验证自定义 HandlerMapping 在真实 Servlet 容器中的行为。
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test")
+class GatewayIntegrationTest {
+
+    @Value("${local.server.port}")
+    private int port;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    private final HttpClient client = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+
+    @Test
+    void jsonEndpointPreservesTypesAndAppliesDefaults() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/basic/1001?fields=all",
+                Map.of("X-Tenant", "tenant-a", "X-Request-Id", "trace-abc"), null);
+
+        assertEquals(200, response.statusCode());
+        assertEquals("tenant-a", response.headers().firstValue("X-Echo").orElse(""));
+        assertEquals("trace-abc", response.headers().firstValue("X-Trace-Id").orElse(""));
+
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals(0, body.get("code").asInt());
+        assertTrue(body.get("id").isNumber(), "数字占位符应保持数字类型");
+        assertEquals(1001, body.get("id").asInt());
+        assertEquals("all", body.get("fields").asText());
+        assertEquals("test-basic", body.get("endpoint").asText());
+        assertEquals("trace-abc", body.get("traceId").asText());
+    }
+
+    @Test
+    void optionalQueryParamFallsBackToDefault() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/basic/7",
+                Map.of("X-Tenant", "tenant-a"), null);
+        assertEquals(200, response.statusCode());
+        assertEquals("basic", objectMapper.readTree(response.body()).get("fields").asText());
+    }
+
+    @Test
+    void missingRequiredHeaderUsesConfiguredStatus() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/basic/1", Map.of(), null);
+        assertEquals(401, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals("PARAM_REQUIRED", body.get("code").asText());
+        assertEquals("tenant required", body.get("message").asText());
+    }
+
+    @Test
+    void invalidPathVariableReturnsPatternError() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/basic/abc",
+                Map.of("X-Tenant", "tenant-a"), null);
+        assertEquals(400, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals("PARAM_PATTERN", body.get("code").asText());
+        assertFalse(body.get("traceId").asText().isEmpty());
+    }
+
+    @Test
+    void contentNegotiationReturnsXmlVariant() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/accept",
+                Map.of("Accept", "application/xml"), null);
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/xml"));
+        assertTrue(response.body().contains("<format>xml</format>"));
+    }
+
+    @Test
+    void unsupportedAcceptReturns406() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/accept",
+                Map.of("Accept", "text/html"), null);
+        assertEquals(406, response.statusCode());
+        assertEquals("NOT_ACCEPTABLE", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void methodNotAllowedReturnsAllowHeader() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/basic/1", Map.of(), null);
+        assertEquals(405, response.statusCode());
+        assertTrue(response.headers().firstValue("Allow").orElse("").contains("GET"));
+        assertEquals("METHOD_NOT_ALLOWED", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void unsupportedContentTypeReturns415() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/create",
+                Map.of("Content-Type", "text/plain"), "hello");
+        assertEquals(415, response.statusCode());
+        assertEquals("UNSUPPORTED_MEDIA_TYPE", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void jsonBodyParamsAreResolvedTyped() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/create",
+                Map.of("Content-Type", "application/json"),
+                "{\"name\":\"Alice\",\"age\":30}");
+        assertEquals(201, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals("Alice", body.get("name").asText());
+        assertEquals(30, body.get("age").asInt());
+    }
+
+    @Test
+    void fileResponseStreamsWithDownloadHeaders() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/file?keyword=vip", Map.of(), null);
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Disposition").orElse("").contains("export-"));
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/csv"));
+        assertTrue(response.body().startsWith("profileId,name,tenantId,keyword"));
+        assertTrue(response.body().contains(",vip,"));
+    }
+
+    @Test
+    void scenarioOverridesDefaultResponse() throws Exception {
+        HttpResponse<String> ok = exchange("GET", "/test/scenario", Map.of(), null);
+        assertEquals(200, ok.statusCode());
+        assertEquals(0, objectMapper.readTree(ok.body()).get("code").asInt());
+
+        HttpResponse<String> failure = exchange("GET", "/test/scenario",
+                Map.of("X-Scenario", "boom"), null);
+        assertEquals(500, failure.statusCode());
+        assertEquals(500, objectMapper.readTree(failure.body()).get("code").asInt());
+    }
+
+    @Test
+    void echoKeepsRequestBodyAndContentType() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/echo",
+                Map.of("Content-Type", "application/xml"), "<id>1</id>");
+        assertEquals(200, response.statusCode());
+        assertEquals("<id>1</id>", response.body());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").contains("application/xml"));
+    }
+
+    @Test
+    void textResponseContainsTraceId() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/text",
+                Map.of("X-Request-Id", "trace-text"), null);
+        assertEquals(200, response.statusCode());
+        assertEquals("trace=trace-text", response.body());
+    }
+
+    @Test
+    void deleteReturns204() throws Exception {
+        HttpResponse<String> response = exchange("DELETE", "/test/items/1", Map.of(), null);
+        assertEquals(204, response.statusCode());
+        assertTrue(response.body().isEmpty());
+    }
+
+    @Test
+    void redirectReturnsLocation() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/redirect",
+                Map.of("X-Request-Id", "trace-r"), null);
+        assertEquals(302, response.statusCode());
+        assertEquals("https://example.com/?trace=trace-r",
+                response.headers().firstValue("Location").orElse(""));
+    }
+
+    @Test
+    void formParamsAreResolved() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/form",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "username=alice");
+        assertEquals(200, response.statusCode());
+        assertEquals("alice", objectMapper.readTree(response.body()).get("username").asText());
+    }
+
+    @Test
+    void missingHeaderRendersNullLiteral() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/headers", Map.of(), null);
+        assertEquals(200, response.statusCode(), "请求头缺失不应导致占位符报错");
+        JsonNode body = objectMapper.readTree(response.body());
+        assertTrue(body.get("present").isNull(), "结构化 JSON 中缺失请求头应输出 null");
+        assertTrue(body.get("missing").isNull());
+        assertTrue(body.get("caseInsensitive").isNull());
+        assertTrue(body.get("declared").isNull(), "声明为 HEADER 的可选参数缺失同样输出 null");
+        assertEquals("fallback", body.get("fallback").asText(), "配置了 :- 兜底时优先用兜底值");
+        assertEquals("null", response.headers().firstValue("X-Client").orElse(""),
+                "非结构化场景（响应头）输出字符串 null");
+    }
+
+    @Test
+    void headerPlaceholderIsCaseInsensitive() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/headers",
+                Map.of("X-TENANT-ID", "tenant-a"), null);
+        assertEquals(200, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals("tenant-a", body.get("present").asText());
+        assertEquals("tenant-a", body.get("caseInsensitive").asText());
+        assertEquals("tenant-a", body.get("declared").asText());
+        assertTrue(body.get("missing").isNull());
+    }
+
+    @Test
+    void unknownPathReturnsUnified404() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/unknown", Map.of(), null);
+        assertEquals(404, response.statusCode());
+        assertEquals("NOT_FOUND", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void headRequestIsAllowedOnGetRoute() throws Exception {
+        HttpResponse<String> response = exchange("HEAD", "/test/basic/1",
+                Map.of("X-Tenant", "tenant-a"), null);
+        assertEquals(200, response.statusCode());
+        assertTrue(response.body().isEmpty());
+    }
+
+    @Test
+    void adminEndpointListsConfigAndReloads() throws Exception {
+        HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
+        assertEquals(200, list.statusCode());
+        JsonNode body = objectMapper.readTree(list.body());
+        assertEquals(12, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertTrue(list.body().contains("test-basic"));
+
+        HttpResponse<String> reload = exchange("POST", "/__gateway/reload", Map.of(), null);
+        assertEquals(200, reload.statusCode());
+        assertTrue(objectMapper.readTree(reload.body()).get("reloaded").asBoolean());
+
+        HttpResponse<String> openapi = exchange("GET", "/__gateway/openapi.json", Map.of(), null);
+        assertEquals(200, openapi.statusCode());
+        assertTrue(objectMapper.readTree(openapi.body()).get("paths").has("/test/basic/{id}"));
+    }
+
+    @Test
+    void adminConsolePageIsServed() throws Exception {
+        HttpResponse<String> page = exchange("GET", "/__gateway/ui", Map.of(), null);
+        assertEquals(200, page.statusCode());
+        assertTrue(page.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
+        assertTrue(page.body().contains("管理控制台"));
+        assertTrue(page.body().contains("重新加载配置"));
+
+        HttpResponse<String> root = exchange("GET", "/__gateway", Map.of(), null);
+        assertEquals(200, root.statusCode(), "管理前缀根路径也应能打开控制台");
+        assertTrue(root.body().contains("管理控制台"));
+    }
+
+    @Test
+    void corsPreflightIsHandled() throws Exception {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Origin", "http://localhost:5173");
+        headers.put("Access-Control-Request-Method", "GET");
+        HttpResponse<String> response = exchange("OPTIONS", "/test/basic/1", headers, null);
+        assertEquals(200, response.statusCode());
+        assertEquals("http://localhost:5173",
+                response.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+    }
+
+    private HttpResponse<String> exchange(String method,
+                                          String path,
+                                          Map<String, String> headers,
+                                          String body) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(15))
+                .method(method, body == null
+                        ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        headers.forEach(builder::header);
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+}

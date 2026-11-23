@@ -1,0 +1,20 @@
+gateway:
+  admin-path: /__gateway
+  admin-enabled: true
+  admin-token: ""
+  endpoint-files:
+    - classpath:gateway/test-endpoints.yml
+  endpoints: []
+  fail-fast: true
+  strict-placeholders: true
+  strict-content-negotiation: true
+  access-log:
+    enabled: false
+  api-info:
+    title: profile-service test
+    version: 1.0.0
+    description: integration test endpoints
+
+logging:
+  level:
+    com.example.profileservice: WARN

@@ -1,0 +1,4 @@
+profileId,name,tenantId,keyword,exportedAt,traceId
+1001,张三分,tenant-a,${query.keyword},${now:yyyy-MM-dd},${traceId}
+1002,李四,tenant-a,${query.keyword},${now:yyyy-MM-dd},${traceId}
+1003,王五,tenant-b,${query.keyword},${now:yyyy-MM-dd},${traceId}

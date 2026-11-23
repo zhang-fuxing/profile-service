@@ -1,0 +1,44 @@
+version: "1.0"
+endpoints:
+  - id: unstable-profile
+    path: /api/v1/unstable/{id}
+    methods: [GET]
+    description: 演示场景剧本：按请求头返回 500、按查询参数模拟慢响应
+    tags: [mock]
+    produces: [application/json]
+    delay-ms: 100
+    request:
+      params:
+        - name: id
+          in: PATH
+          required: true
+          description: 任意 ID
+    response:
+      status: 200
+      type: json
+      json:
+        code: 0
+        id: "${path.id}"
+        message: ok
+    scenarios:
+      - name: upstream-500
+        description: 请求头 X-Scenario=error 时模拟上游故障
+        when:
+          - source: header
+            key: X-Scenario
+            value: error
+        delay-ms: 300
+        response:
+          status: 500
+          type: json
+          json:
+            code: 500
+            message: upstream unavailable
+            id: "${path.id}"
+      - name: slow-response
+        description: 带 delay 查询参数时模拟慢响应，仅改延迟复用默认响应
+        when:
+          - source: query
+            key: delay
+            exists: true
+        delay-ms: 1200

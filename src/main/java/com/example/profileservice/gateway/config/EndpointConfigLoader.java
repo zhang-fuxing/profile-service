@@ -1,0 +1,168 @@
+package com.example.profileservice.gateway.config;
+
+import com.example.profileservice.gateway.model.EndpointDefinition;
+import com.example.profileservice.gateway.model.EndpointFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationContext;
+import org.springframework.core.io.Resource;
+import org.springframework.stereotype.Component;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.PropertyNamingStrategies;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * 从应用配置与外部 YAML 文件加载接口定义。
+ *
+ * <p>YAML → 模型使用独立的 ObjectMapper：kebab-case 命名、枚举大小写不敏感、
+ * 未知字段直接报错（配置拼错时能立刻发现）。</p>
+ */
+@Component
+public class EndpointConfigLoader {
+
+    private static final Logger log = LoggerFactory.getLogger(EndpointConfigLoader.class);
+
+    private final GatewayProperties properties;
+
+    private final ApplicationContext applicationContext;
+
+    private final ObjectMapper yamlMapper;
+
+    private volatile String lastFingerprint = "";
+
+    public EndpointConfigLoader(GatewayProperties properties, ApplicationContext applicationContext) {
+        this.properties = properties;
+        this.applicationContext = applicationContext;
+        this.yamlMapper = JsonMapper.builder()
+                .propertyNamingStrategy(PropertyNamingStrategies.KEBAB_CASE)
+                .enable(MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS)
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
+    }
+
+    /**
+     * 加载全部接口定义。内联配置优先于文件，文件之间按文件名排序，保证加载顺序稳定。
+     */
+    public LoadResult load() {
+        List<EndpointDefinition> endpoints = new ArrayList<>();
+        List<String> sources = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+
+        if (properties.getEndpoints() != null && !properties.getEndpoints().isEmpty()) {
+            endpoints.addAll(properties.getEndpoints());
+            sources.add("application.yml#gateway.endpoints");
+        }
+
+        for (String location : properties.getEndpointFiles()) {
+            if (location == null || location.isBlank()) {
+                continue;
+            }
+            Resource[] resources;
+            try {
+                resources = applicationContext.getResources(location.trim());
+            } catch (IOException ex) {
+                throw new IllegalStateException("无法读取接口配置文件: " + location, ex);
+            }
+            if (resources.length == 0) {
+                warnings.add("接口配置文件无匹配: " + location);
+                continue;
+            }
+            Arrays.sort(resources, Comparator.comparing(EndpointConfigLoader::safeName));
+            for (Resource resource : resources) {
+                parseResource(resource, endpoints, sources, warnings);
+            }
+        }
+
+        this.lastFingerprint = computeFingerprint();
+        return new LoadResult(endpoints, sources, warnings, lastFingerprint);
+    }
+
+    /**
+     * 计算配置文件指纹（路径 + 修改时间 + 大小），用于热加载时判断是否需要重新解析。
+     */
+    public String currentFingerprint() {
+        return computeFingerprint();
+    }
+
+    private void parseResource(Resource resource,
+                               List<EndpointDefinition> endpoints,
+                               List<String> sources,
+                               List<String> warnings) {
+        String name = safeName(resource);
+        try (InputStream inputStream = resource.getInputStream()) {
+            Object root = new Yaml(new SafeConstructor(new LoaderOptions())).load(inputStream);
+            if (root == null) {
+                warnings.add("接口配置文件为空: " + name);
+                return;
+            }
+            if (!(root instanceof java.util.Map<?, ?>)) {
+                throw new IllegalStateException("顶层必须是对象，并使用 endpoints 列表，例如：\nendpoints:\n  - id: demo");
+            }
+            EndpointFile file = yamlMapper.convertValue(root, EndpointFile.class);
+            endpoints.addAll(file.getEndpoints());
+            sources.add(name);
+            log.debug("loaded {} endpoints from {}", file.getEndpoints().size(), name);
+        } catch (IOException ex) {
+            throw new IllegalStateException("读取接口配置文件失败: " + name, ex);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException("解析接口配置文件失败: " + name + " -> " + ex.getMessage(), ex);
+        }
+    }
+
+    private String computeFingerprint() {
+        StringBuilder fingerprint = new StringBuilder();
+        for (String location : properties.getEndpointFiles()) {
+            if (location == null || location.isBlank()) {
+                continue;
+            }
+            try {
+                for (Resource resource : applicationContext.getResources(location.trim())) {
+                    fingerprint.append(safeName(resource))
+                            .append('|')
+                            .append(resource.lastModified())
+                            .append('|')
+                            .append(resource.contentLength())
+                            .append(';');
+                }
+            } catch (IOException ex) {
+                fingerprint.append("unreadable:").append(location).append(';');
+            }
+        }
+        return fingerprint.toString();
+    }
+
+    private static String safeName(Resource resource) {
+        try {
+            String filename = resource.getFilename();
+            return filename == null ? resource.getDescription() : filename;
+        } catch (Exception ex) {
+            return "unknown-resource";
+        }
+    }
+
+    /**
+     * 一次加载的结果。
+     *
+     * @param endpoints 接口定义
+     * @param sources   实际加载的来源（文件/内联）
+     * @param warnings  非致命问题，例如文件不存在
+     * @param fingerprint 配置指纹
+     */
+    public record LoadResult(List<EndpointDefinition> endpoints,
+                             List<String> sources,
+                             List<String> warnings,
+                             String fingerprint) {
+    }
+}

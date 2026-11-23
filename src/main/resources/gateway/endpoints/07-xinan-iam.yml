@@ -1,0 +1,29 @@
+version: "1.0"
+endpoints:
+  - id: oauth sso
+    path: /api/v2/sys/user/currentuser
+    methods: [ POST,GET ]
+    description: 获取当前登录用户信息（模拟环境）
+    tags: [ auth ]
+    consumes: [ application/json ]
+    produces: [ application/json ]
+    request:
+      body-required: false
+      params:
+        - name: token
+          required: false
+          min-length: 1
+          max-length: 32
+
+    response:
+      type: text
+      body: |
+        {
+          "code": 0,
+          "message": "ok",
+          "data": {
+            "name": "qianxiao"
+          }
+        }
+          
+          

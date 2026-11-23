@@ -1,0 +1,196 @@
+version: "test"
+endpoints:
+  - id: test-basic
+    path: /test/basic/{id}
+    methods: [GET]
+    produces: [application/json]
+    request:
+      params:
+        - name: id
+          in: PATH
+          required: true
+          type: LONG
+          pattern: "^[0-9]+$"
+        - name: fields
+          in: QUERY
+          default-value: basic
+        - name: X-Tenant
+          in: HEADER
+          required: true
+          status: 401
+          message: tenant required
+    response:
+      status: 200
+      type: json
+      headers:
+        X-Echo: "${header.X-Tenant}"
+      json:
+        code: 0
+        id: "${params.id}"
+        fields: "${query.fields}"
+        tenant: "${header.X-Tenant}"
+        endpoint: "${endpoint.id}"
+        traceId: "${traceId}"
+
+  - id: test-accept
+    path: /test/accept
+    methods: [GET]
+    produces: [application/json, application/xml]
+    response:
+      variants:
+        application/json:
+          type: json
+          json:
+            response:
+              format: json
+              value: 42
+        application/xml:
+          type: xml
+          xml:
+            response:
+              format: xml
+              value: 42
+
+  - id: test-file
+    path: /test/file
+    methods: [GET]
+    produces: [text/csv]
+    request:
+      params:
+        - name: keyword
+          in: QUERY
+          default-value: all
+    response:
+      type: file
+      file:
+        path: classpath:sample/profiles-export.csv
+        filename: export-${now:yyyyMMdd}.csv
+        content-type: text/csv;charset=UTF-8
+        attachment: true
+        render-template: true
+
+  - id: test-scenario
+    path: /test/scenario
+    methods: [GET]
+    response:
+      type: json
+      json:
+        code: 0
+        message: ok
+    scenarios:
+      - name: boom
+        when:
+          - source: header
+            key: X-Scenario
+            value: boom
+        response:
+          status: 500
+          type: json
+          json:
+            code: 500
+            message: boom
+
+  - id: test-create
+    path: /test/create
+    methods: [POST]
+    consumes: [application/json]
+    produces: [application/json]
+    request:
+      body-required: true
+      params:
+        - name: name
+          in: JSON
+          required: true
+          min-length: 2
+        - name: age
+          in: JSON
+          type: INT
+          min: 0
+          max: 150
+    response:
+      status: 201
+      type: json
+      json:
+        code: 0
+        name: "${json.name}"
+        age: "${json.age}"
+
+  - id: test-echo
+    path: /test/echo
+    methods: [POST]
+    request:
+      body-required: true
+    response:
+      type: echo
+
+  - id: test-text
+    path: /test/text
+    methods: [GET]
+    produces: [text/plain]
+    response:
+      type: text
+      body: "trace=${traceId}"
+
+  - id: test-delete
+    path: /test/items/{id}
+    methods: [DELETE]
+    response:
+      status: 204
+      type: empty
+
+  - id: test-validate
+    path: /test/validate
+    methods: [GET]
+    request:
+      params:
+        - name: code
+          in: QUERY
+          required: true
+          pattern: "^[A-Z]{2}$"
+    response:
+      type: json
+      json:
+        code: 0
+
+  - id: test-redirect
+    path: /test/redirect
+    methods: [GET]
+    response:
+      status: 302
+      type: redirect
+      location: "https://example.com/?trace=${traceId}"
+
+  - id: test-headers
+    path: /test/headers
+    methods: [GET]
+    produces: [application/json]
+    request:
+      params:
+        - name: X-Tenant-Id
+          in: HEADER
+          required: false
+    response:
+      headers:
+        X-Client: "${header.X-Absent}"
+      type: json
+      json:
+        present: "${header.X-Tenant-Id}"
+        missing: "${header.X-Absent}"
+        caseInsensitive: "${header.x-tenant-id}"
+        fallback: "${header.X-Absent:-fallback}"
+        declared: "${params.X-Tenant-Id}"
+
+  - id: test-form
+    path: /test/form
+    methods: [POST]
+    consumes: [application/x-www-form-urlencoded]
+    request:
+      body-required: true
+      params:
+        - name: username
+          in: FORM
+          required: true
+    response:
+      type: json
+      json:
+        username: "${form.username}"

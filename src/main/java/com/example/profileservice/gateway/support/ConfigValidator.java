@@ -1,0 +1,475 @@
+package com.example.profileservice.gateway.support;
+
+import com.example.profileservice.gateway.config.GatewayProperties;
+import com.example.profileservice.gateway.model.ConditionDefinition;
+import com.example.profileservice.gateway.model.EndpointDefinition;
+import com.example.profileservice.gateway.model.FileDefinition;
+import com.example.profileservice.gateway.model.ParamDefinition;
+import com.example.profileservice.gateway.model.ParamLocation;
+import com.example.profileservice.gateway.model.ResponseDefinition;
+import com.example.profileservice.gateway.model.ScenarioDefinition;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.Charset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 启动期配置校验。目标是「配置写错就不要启动」，把问题暴露在开发阶段而不是调用方联调阶段。
+ *
+ * <p>校验内容：必填字段、枚举取值、正则/日期格式可编译、路径与方法冲突、占位符语法与命名空间、
+ * 响应体类型与内容是否匹配、文件响应是否给了路径等。</p>
+ */
+@Component
+public class ConfigValidator {
+
+    private static final Set<String> HTTP_METHODS =
+            Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE");
+
+    private static final Set<String> RESPONSE_TYPES =
+            Set.of("json", "xml", "text", "file", "echo", "redirect", "empty");
+
+    private static final Set<String> CONDITION_SOURCES =
+            Set.of("header", "query", "path", "cookie", "form", "json", "body");
+
+    private static final Set<String> NAMESPACES =
+            Set.of("params", "query", "path", "header", "cookie", "form", "json", "endpoint");
+
+    private static final Set<String> BUILTINS =
+            Set.of("uuid", "seq", "now", "timestamp", "traceId", "trace-id", "body",
+                    "method", "path", "queryString", "requestId");
+
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]*)}");
+
+    private static final Pattern PATH_VARIABLE = Pattern.compile("\\{([^/}:]+)(?::[^/}]+)?}");
+
+    private final GatewayProperties properties;
+
+    public ConfigValidator(GatewayProperties properties) {
+        this.properties = properties;
+    }
+
+    public List<String> validate(List<EndpointDefinition> endpoints) {
+        List<String> errors = new ArrayList<>();
+        if (endpoints == null || endpoints.isEmpty()) {
+            return errors;
+        }
+        Map<String, EndpointDefinition> byId = new HashMap<>();
+        Map<String, String> pathOwner = new HashMap<>();
+        Map<String, Set<String>> pathMethods = new HashMap<>();
+
+        for (EndpointDefinition endpoint : endpoints) {
+            validateEndpoint(endpoint, errors, byId, pathOwner, pathMethods);
+        }
+        return errors;
+    }
+
+    private void validateEndpoint(EndpointDefinition endpoint,
+                                  List<String> errors,
+                                  Map<String, EndpointDefinition> byId,
+                                  Map<String, String> pathOwner,
+                                  Map<String, Set<String>> pathMethods) {
+        if (endpoint == null) {
+            errors.add("存在空的接口定义");
+            return;
+        }
+        if (isBlank(endpoint.getId())) {
+            errors.add("接口缺少 id（path=" + endpoint.getPath() + "）");
+            return;
+        }
+        String id = endpoint.getId().trim();
+        EndpointDefinition previous = byId.putIfAbsent(id, endpoint);
+        if (previous != null) {
+            errors.add("接口 id 重复: " + id);
+        }
+
+        String path = endpoint.getPath();
+        if (isBlank(path)) {
+            errors.add(id + ": 缺少 path");
+            return;
+        }
+        path = path.trim();
+        if (!path.startsWith("/")) {
+            errors.add(id + ": path 必须以 / 开头");
+        }
+        if (path.chars().anyMatch(Character::isWhitespace) || path.contains("?") || path.contains("#")) {
+            errors.add(id + ": path 不能包含空白、? 或 #");
+        }
+        String adminPath = properties.getAdminPath();
+        if (path.equals(adminPath) || path.startsWith(adminPath + "/")) {
+            errors.add(id + ": path 不能占用管理端点前缀 " + adminPath);
+        }
+
+        Set<String> methods = new LinkedHashSet<>();
+        for (String method : endpoint.getMethods()) {
+            if (isBlank(method)) {
+                errors.add(id + ": methods 中存在空值");
+                continue;
+            }
+            String upper = method.trim().toUpperCase(Locale.ROOT);
+            if (!HTTP_METHODS.contains(upper)) {
+                errors.add(id + ": 不支持的 HTTP 方法 " + method);
+            }
+            methods.add(upper);
+        }
+
+        for (String mediaType : endpoint.getConsumes()) {
+            checkMediaType(id + ": consumes", mediaType, errors);
+        }
+        for (String mediaType : endpoint.getProduces()) {
+            checkMediaType(id + ": produces", mediaType, errors);
+        }
+
+        // 路由冲突检测：{id} 与 {profileId} 视为同一路径
+        String normalizedPath = PATH_VARIABLE.matcher(path).replaceAll("{}");
+        Set<String> existingMethods = pathMethods.computeIfAbsent(normalizedPath, key -> new LinkedHashSet<>());
+        Set<String> incoming = methods.isEmpty() ? Set.of("*") : methods;
+        String conflictOwner = pathOwner.get(normalizedPath);
+        if (conflictOwner != null && (existingMethods.contains("*") || incoming.contains("*")
+                || !Collections.disjoint(existingMethods, incoming))) {
+            errors.add(id + ": 与方法冲突，与接口 " + conflictOwner + " 命中了同一路径 " + normalizedPath);
+        }
+        pathOwner.putIfAbsent(normalizedPath, id);
+        existingMethods.addAll(incoming);
+
+        if (endpoint.getDelayMs() < 0) {
+            errors.add(id + ": delay-ms 不能为负数");
+        }
+
+        Set<String> pathVariables = new HashSet<>();
+        Matcher variableMatcher = PATH_VARIABLE.matcher(path);
+        while (variableMatcher.find()) {
+            pathVariables.add(variableMatcher.group(1));
+        }
+        Set<String> knownNames = new HashSet<>(pathVariables);
+
+        Set<String> paramKeys = new HashSet<>();
+        for (ParamDefinition param : endpoint.getRequest().getParams()) {
+            if (param == null || isBlank(param.getName())) {
+                errors.add(id + ": 存在未命名的入参");
+                continue;
+            }
+            String paramName = param.getName().trim();
+            knownNames.add(paramName);
+            String key = (param.getIn() == null ? ParamLocation.QUERY : param.getIn()) + "." + paramName;
+            if (!paramKeys.add(key)) {
+                errors.add(id + ": 入参重复声明 " + key);
+            }
+            if (param.getIn() == ParamLocation.PATH && !pathVariables.contains(paramName)) {
+                errors.add(id + ": PATH 入参 " + paramName + " 未出现在 path 模板中");
+            }
+            if (!isBlank(param.getPattern())) {
+                try {
+                    param.compiledPattern();
+                } catch (Exception ex) {
+                    errors.add(id + ": 入参 " + paramName + " 的 pattern 非法（请检查正则）");
+                }
+            }
+            if (param.getMinLength() != null && param.getMaxLength() != null
+                    && param.getMinLength() > param.getMaxLength()) {
+                errors.add(id + ": 入参 " + paramName + " 的 min-length 大于 max-length");
+            }
+            if (param.getMin() != null && param.getMax() != null && param.getMin() > param.getMax()) {
+                errors.add(id + ": 入参 " + paramName + " 的 min 大于 max");
+            }
+            if (!isBlank(param.getFormat())) {
+                try {
+                    DateTimeFormatter.ofPattern(param.getFormat());
+                } catch (IllegalArgumentException ex) {
+                    errors.add(id + ": 入参 " + paramName + " 的 format 非法: " + param.getFormat());
+                }
+            }
+            if (param.getStatus() != null && (param.getStatus() < 400 || param.getStatus() > 599)) {
+                errors.add(id + ": 入参 " + paramName + " 的 status 必须是 4xx/5xx");
+            }
+        }
+
+        for (String header : endpoint.getRequest().getRequiredHeaders()) {
+            if (isBlank(header)) {
+                errors.add(id + ": required-headers 中存在空值");
+            }
+            knownNames.add(header.trim());
+        }
+
+        validateResponse(endpoint.getResponse(), id + ": response", knownNames, errors);
+
+        for (ScenarioDefinition scenario : endpoint.getScenarios()) {
+            if (scenario == null) {
+                errors.add(id + ": 存在空的场景定义");
+                continue;
+            }
+            String label = id + ": 场景[" + (isBlank(scenario.getName()) ? "未命名" : scenario.getName()) + "]";
+            if (scenario.getWhen().isEmpty()) {
+                errors.add(label + " 至少要有一个 when 条件，否则会无条件命中");
+            }
+            for (ConditionDefinition condition : scenario.getWhen()) {
+                validateCondition(condition, label, errors);
+            }
+            if (scenario.getDelayMs() != null && scenario.getDelayMs() < 0) {
+                errors.add(label + " 的 delay-ms 不能为负数");
+            }
+            if (scenario.getResponse() != null) {
+                validateResponse(scenario.getResponse(), label + ".response", knownNames, errors);
+            }
+        }
+    }
+
+    private void validateResponse(ResponseDefinition response,
+                                  String where,
+                                  Set<String> knownNames,
+                                  List<String> errors) {
+        if (response == null) {
+            errors.add(where + ": 缺少 response 定义");
+            return;
+        }
+        if (response.getStatus() != null && (response.getStatus() < 100 || response.getStatus() > 599)) {
+            errors.add(where + ": status 必须在 100-599 之间");
+        }
+        if (!isBlank(response.getCharset())) {
+            try {
+                Charset.forName(response.getCharset());
+            } catch (Exception ex) {
+                errors.add(where + ": charset 非法: " + response.getCharset());
+            }
+        }
+
+        for (Map.Entry<String, String> header : response.getHeaders().entrySet()) {
+            if (isBlank(header.getKey())) {
+                errors.add(where + ": 响应头名不能为空");
+                continue;
+            }
+            checkPlaceholders(header.getValue(), where + ".headers[" + header.getKey() + "]", knownNames, errors);
+        }
+
+        if (response.hasVariants()) {
+            if (response.getJson() != null || response.getXml() != null
+                    || (response.getBody() != null && !response.getBody().isBlank())) {
+                errors.add(where + ": 配置 variants 时外层 body/json/xml 不会生效，请放到具体变体内");
+            }
+            for (Map.Entry<String, ResponseDefinition> variant : response.getVariants().entrySet()) {
+                checkMediaType(where + ".variants", variant.getKey(), errors);
+                if (variant.getValue() == null) {
+                    errors.add(where + ".variants[" + variant.getKey() + "]: 缺少响应定义");
+                    continue;
+                }
+                validateResponse(variant.getValue(),
+                        where + ".variants[" + variant.getKey() + "]", knownNames, errors);
+            }
+            return;
+        }
+
+        String type = response.effectiveType();
+        if (!RESPONSE_TYPES.contains(type)) {
+            errors.add(where + ": 不支持的响应类型 " + type + "，可选 " + RESPONSE_TYPES);
+            return;
+        }
+
+        String label = where + "(" + type + ")";
+        switch (type) {
+            case "json" -> {
+                if (response.getJson() == null && isBlank(response.getBody())) {
+                    errors.add(label + ": 需要配置 json 或 body");
+                }
+                if (response.getJson() != null) {
+                    walkTreeTexts(response.getJson(), label + ".json", knownNames, errors);
+                }
+            }
+            case "xml" -> {
+                if (response.getXml() == null && isBlank(response.getBody())) {
+                    errors.add(label + ": 需要配置 xml 或 body");
+                }
+                if (response.getXml() != null) {
+                    Object xml = response.getXml();
+                    if (!(xml instanceof Map<?, ?> map) || map.size() != 1) {
+                        errors.add(label + ": xml 顶层必须是单键对象，作为根元素");
+                    } else {
+                        Object rootName = map.keySet().iterator().next();
+                        if (!isXmlName(String.valueOf(rootName))) {
+                            errors.add(label + ": XML 根元素名非法: " + rootName);
+                        }
+                    }
+                    walkTreeTexts(response.getXml(), label + ".xml", knownNames, errors);
+                }
+            }
+            case "file" -> {
+                FileDefinition file = response.getFile();
+                if (file == null || isBlank(file.getPath())) {
+                    errors.add(label + ": 需要配置 file.path");
+                } else {
+                    checkPlaceholders(file.getPath(), label + ".file.path", knownNames, errors);
+                    checkPlaceholders(file.getFilename(), label + ".file.filename", knownNames, errors);
+                }
+            }
+            case "redirect" -> {
+                if (isBlank(response.getLocation())) {
+                    errors.add(label + ": 需要配置 location");
+                }
+            }
+            default -> {
+                // text / echo / empty 不需要额外校验
+            }
+        }
+
+        checkPlaceholders(response.getBody(), label + ".body", knownNames, errors);
+        checkPlaceholders(response.getLocation(), label + ".location", knownNames, errors);
+    }
+
+    private void validateCondition(ConditionDefinition condition, String where, List<String> errors) {
+        if (condition == null) {
+            errors.add(where + ": 存在空的条件");
+            return;
+        }
+        String source = isBlank(condition.getSource())
+                ? "header" : condition.getSource().trim().toLowerCase(Locale.ROOT);
+        if (!CONDITION_SOURCES.contains(source)) {
+            errors.add(where + ": 条件来源非法 " + condition.getSource());
+            return;
+        }
+        if (!"body".equals(source) && isBlank(condition.getKey())) {
+            errors.add(where + ": 条件缺少 key");
+        }
+        if (!isBlank(condition.getMatches())) {
+            try {
+                condition.compiledPattern();
+            } catch (Exception ex) {
+                errors.add(where + ": 条件正则非法 " + condition.getMatches());
+            }
+        }
+        boolean emptyCondition = isBlank(condition.getValue())
+                && isBlank(condition.getMatches())
+                && condition.getExists() == null
+                && (condition.getIn() == null || condition.getIn().isEmpty());
+        if (emptyCondition) {
+            errors.add(where + ": 条件至少需要 value / matches / exists / in 之一");
+        }
+    }
+
+    private void checkMediaType(String where, String mediaType, List<String> errors) {
+        if (isBlank(mediaType)) {
+            errors.add(where + ": 媒体类型不能为空");
+            return;
+        }
+        try {
+            MediaType.parseMediaType(mediaType);
+        } catch (Exception ex) {
+            errors.add(where + ": 媒体类型非法 " + mediaType);
+        }
+    }
+
+    private void checkPlaceholders(String text, String where, Set<String> knownNames, List<String> errors) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        Matcher matcher = PLACEHOLDER.matcher(text);
+        StringBuilder remaining = new StringBuilder();
+        int last = 0;
+        while (matcher.find()) {
+            remaining.append(text, last, matcher.start());
+            last = matcher.end();
+            String expression = matcher.group(1).trim();
+            if (expression.isEmpty()) {
+                errors.add(where + ": 存在空占位符 ${}");
+                continue;
+            }
+            validateExpression(expression, where, knownNames, errors);
+        }
+        remaining.append(text, last, text.length());
+        if (remaining.indexOf("${") >= 0) {
+            errors.add(where + ": 占位符缺少右花括号");
+        }
+    }
+
+    private void validateExpression(String expression, String where, Set<String> knownNames, List<String> errors) {
+        String expr = expression;
+        int defaultIndex = expr.indexOf(":-");
+        if (defaultIndex > 0) {
+            expr = expr.substring(0, defaultIndex).trim();
+        }
+        if (expr.isEmpty()) {
+            errors.add(where + ": 占位符表达式为空");
+            return;
+        }
+        if (expr.startsWith("now:")) {
+            try {
+                DateTimeFormatter.ofPattern(expr.substring("now:".length()));
+            } catch (Exception ex) {
+                errors.add(where + ": 时间格式非法 " + expr);
+            }
+            return;
+        }
+        if (expr.startsWith("random-int:")) {
+            String range = expr.substring("random-int:".length());
+            String[] parts = range.split(",");
+            if (parts.length != 2) {
+                errors.add(where + ": random-int 需要 min,max 两个参数");
+                return;
+            }
+            try {
+                int min = Integer.parseInt(parts[0].trim());
+                int max = Integer.parseInt(parts[1].trim());
+                if (min > max) {
+                    errors.add(where + ": random-int 的 min 大于 max");
+                }
+            } catch (NumberFormatException ex) {
+                errors.add(where + ": random-int 参数必须是整数");
+            }
+            return;
+        }
+        if (expr.startsWith("random:")) {
+            try {
+                Integer.parseInt(expr.substring("random:".length()));
+            } catch (NumberFormatException ex) {
+                errors.add(where + ": random 需要位数，如 ${random:6}");
+            }
+            return;
+        }
+        if (BUILTINS.contains(expr)) {
+            return;
+        }
+        int dot = expr.indexOf('.');
+        if (dot > 0) {
+            String namespace = expr.substring(0, dot);
+            if (!NAMESPACES.contains(namespace)) {
+                errors.add(where + ": 未知占位符命名空间 ${" + expression + "}，可用 " + NAMESPACES);
+                return;
+            }
+            return;
+        }
+        if (!knownNames.contains(expr)) {
+            errors.add(where + ": 未知占位符 ${" + expression + "}，请在 request.params 中声明，或使用命名空间");
+        }
+    }
+
+    private void walkTreeTexts(Object node, String where, Set<String> knownNames, List<String> errors) {
+        if (node instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                walkTreeTexts(entry.getValue(), where + "." + entry.getKey(), knownNames, errors);
+            }
+        } else if (node instanceof List<?> list) {
+            for (int i = 0; i < list.size(); i++) {
+                walkTreeTexts(list.get(i), where + "[" + i + "]", knownNames, errors);
+            }
+        } else if (node instanceof String text) {
+            checkPlaceholders(text, where, knownNames, errors);
+        }
+    }
+
+    private boolean isXmlName(String name) {
+        return name != null && name.matches("[A-Za-z_][A-Za-z0-9._-]*");
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+}

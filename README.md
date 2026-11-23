@@ -1,0 +1,146 @@
+# profile-service
+
+配置驱动的 HTTP 服务：**接口不写 Controller，改 YAML 就能改行为**。
+
+技术栈：Java 17 / Spring Boot 4.1.2 / Spring MVC 7 / Jackson 3 / SnakeYAML。
+
+## 能力清单
+
+| 能力 | 说明 |
+| --- | --- |
+| 接口配置化 | 路径、方法、consumes/produces、超时延迟全部在 YAML 中声明 |
+| 动态注册路由 | 启动时把配置编译成路由，注册到自定义 `HandlerMapping`，无需重启写代码 |
+| 入参解析 | 来源支持 PATH / QUERY / HEADER / COOKIE / JSON / FORM / BODY，参数名可直接在响应中引用 |
+| 入参校验 | 必填、正则、长度、数值范围、类型转换；失败状态码可按参数配置（如缺租户头返回 401） |
+| 请求头契约 | 声明必填/可选请求头，参与校验、占位符与 OpenAPI 契约 |
+| 响应头定制 | 响应头值支持占位符，可回显租户号、链路 ID、时间戳等 |
+| 多种响应体 | JSON、XML、文本、文件流（含模板渲染）、原样回显、重定向、空响应 |
+| 内容协商 | 同一路径按 `Accept` 返回 JSON 或 XML（`variants`） |
+| 场景剧本 | 按请求头/参数命中不同响应与延迟，模拟上游故障、慢接口、限流 |
+| 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；请求头未传在 JSON 里输出 null |
+| 统一错误结构 | 所有错误（含 404/405/406/415）返回 `{code,message,status,path,traceId,timestamp}` |
+| 链路追踪 | `X-Request-Id` 继承 + `X-Trace-Id` 回写 + MDC + 访问日志（慢请求 WARN） |
+| 热加载 | `POST /__gateway/reload`；可开启文件变更自动检测 |
+| 管理端点 | 接口清单、健康检查、OpenAPI 3.0，内置浏览器管理控制台页面 |
+| 启动即校验 | 路由冲突、正则非法、占位符拼错、文件缺失等在启动期暴露，fail-fast |
+
+## 快速开始
+
+```bash
+mvn spring-boot:run
+# 或
+mvn -DskipTests package && java -jar target/profile-service-1.0.0-SNAPSHOT.jar
+```
+
+端口 `3000`（`application.yml` 的 `server.port`）。
+
+## 目录结构
+
+```
+profile-service
+├── pom.xml
+├── README.md
+├── docs
+│   ├── ARCHITECTURE.md           # 整体框架与请求流程
+│   ├── CONFIG-REFERENCE.md       # 配置字段完整参考
+│   └── DEVELOPMENT-STANDARDS.md  # 开发规范（接手必读）
+└── src
+    ├── main/java/com/example/profileservice
+    │   ├── ProfileServiceApplication.java
+    │   └── gateway
+    │       ├── config      # 配置模型、YAML 加载、CORS
+    │       ├── core        # 路由快照、匹配、场景选择、执行器
+    │       ├── request     # 上下文、参数解析、占位符引擎
+    │       ├── render      # json/xml/text/file/echo/redirect/empty 渲染器
+    │       ├── web         # HandlerMapping/Adapter、trace、管理端点、错误出口
+    │       ├── openapi     # 配置 → OpenAPI 3.0
+    │       └── support     # 异常、错误体、配置校验
+    ├── main/resources
+    │   ├── application.yml
+    │   ├── gateway/endpoints/*.yml   # 接口定义（按业务域拆分）
+    │   └── sample/profiles-export.csv
+    └── test  # 23 个端到端用例，真实启动 Tomcat
+```
+
+## 示例接口
+
+启动后可直接调用（数据全部来自 `src/main/resources/gateway/endpoints`）：
+
+| 方法 | 路径 | 演示点 |
+| --- | --- | --- |
+| GET | `/api/v1/profiles/{profileId}` | 路径变量、查询参数默认值、必填请求头、响应头回显 |
+| POST | `/api/v1/profiles` | JSON 请求体字段引用、类型校验、201 + Location |
+| GET | `/api/v1/reports/{reportId}` | 按 `Accept` 返回 JSON 或 XML |
+| GET | `/api/v1/profiles/export` | 文件流下载、中文文件名、文件内容模板渲染 |
+| GET | `/api/v1/unstable/{id}` | 场景剧本：`X-Scenario: error` 返回 500，`?delay=1` 慢响应 |
+| POST/PUT | `/api/v1/echo` | 原样回显请求体 |
+| GET | `/api/v1/docs/redirect` | 302 重定向 |
+| GET | `/api/v1/ping` | 文本响应与内置占位符 |
+| GET | `/api/v1/headers` | 按名引用请求头，未传输出 `null` |
+| DELETE | `/api/v1/profiles/{profileId}` | 204 空响应 |
+| POST | `/api/v1/login` | 表单入参、敏感字段、Set-Cookie |
+
+```bash
+# JSON 查询：响应里的 tenantId 来自请求头
+curl -i -H 'X-Tenant-Id: tenant-a' 'http://localhost:3000/api/v1/profiles/1001?fields=all'
+
+# 请求头按名引用：没传的 X-Client 在 JSON 里是 null
+curl -i 'http://localhost:3000/api/v1/headers'
+curl -i -H 'X-Client: web' 'http://localhost:3000/api/v1/headers'
+
+# 同一接口换 XML
+curl -i -H 'Accept: application/xml' 'http://localhost:3000/api/v1/reports/R-100'
+
+# 创建
+curl -i -X POST -H 'Content-Type: application/json' -H 'X-Tenant-Id: tenant-a' \
+  -d '{"name":"李四","age":30,"tags":["vip"]}' 'http://localhost:3000/api/v1/profiles'
+
+# 下载文件
+curl -OJ 'http://localhost:3000/api/v1/profiles/export?keyword=vip'
+
+# 模拟上游故障
+curl -i -H 'X-Scenario: error' 'http://localhost:3000/api/v1/unstable/9'
+
+# 管理端点
+curl 'http://localhost:3000/__gateway/endpoints'
+curl 'http://localhost:3000/__gateway/openapi.json'
+```
+
+管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签过滤、展开入参与场景、触发重载、查看 OpenAPI。配置了 `admin-token` 时，在页面右上角填写令牌即可，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。
+
+## 配置入口
+
+- 全局项：`src/main/resources/application.yml` 的 `gateway.*`
+- 接口定义：`gateway.endpoint-files` 指向的 YAML（默认 `classpath:gateway/endpoints/*.yml`）
+- 字段说明：见 [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md)
+
+新增一个接口的最小配置：
+
+```yaml
+endpoints:
+  - id: hello
+    path: /api/hello
+    methods: [GET]
+    request:
+      params:
+        - name: name
+          in: QUERY
+          default-value: world
+    response:
+      type: json
+      json:
+        hello: "${query.name}"
+```
+
+## 设计边界
+
+- 本服务面向**接口模拟、契约桩、集成测试联调**；它不是通用反向代理，也不做持久化。
+- 配置等同于代码：`file:` 路径、管理端点令牌都需要评审与权限控制。
+- 请求体暂不支持 multipart 文件上传（会被跳过解析）。
+- 查询串同名参数取第一个值。
+
+## 文档
+
+- [整体架构](docs/ARCHITECTURE.md)
+- [配置参考](docs/CONFIG-REFERENCE.md)
+- [开发规范](docs/DEVELOPMENT-STANDARDS.md)

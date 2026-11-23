@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>配置化接口服务 · 管理控制台</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --panel: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --accent: #2563eb;
+    --ok: #16a34a;
+    --warn: #d97706;
+    --err: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    padding: 14px 24px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  .spacer { flex: 1; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #ecfdf5;
+    color: var(--ok);
+    font-size: 12px;
+  }
+  .pill.down { background: #fef2f2; color: var(--err); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .token {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .token input {
+    width: 180px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: inherit;
+    background: #fff;
+  }
+  main { padding: 20px 24px 48px; max-width: 1400px; margin: 0 auto; }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card .label { color: var(--muted); font-size: 12px; }
+  .card .value { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .card .value.small { font-size: 13px; font-weight: 500; word-break: break-all; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .toolbar input[type="search"] {
+    flex: 1;
+    min-width: 220px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: inherit;
+    background: var(--panel);
+  }
+  button {
+    padding: 7px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover { border-color: #cbd5e1; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .55; cursor: default; }
+  .hint { color: var(--muted); font-size: 12px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  thead th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 10px 14px;
+    background: #fafafa;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  tbody td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr.item:hover { background: #f8fafc; cursor: pointer; }
+  .method {
+    display: inline-block;
+    min-width: 54px;
+    padding: 1px 8px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    text-align: center;
+    color: #fff;
+    background: #64748b;
+  }
+  .method.GET { background: #0284c7; }
+  .method.POST { background: #16a34a; }
+  .method.PUT, .method.PATCH { background: #d97706; }
+  .method.DELETE { background: #dc2626; }
+  .path { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+  .muted { color: var(--muted); }
+  .tag {
+    display: inline-block;
+    padding: 0 8px;
+    margin: 0 4px 2px 0;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 11px;
+  }
+  .actions { white-space: nowrap; }
+  .actions button { padding: 3px 9px; font-size: 12px; }
+  .detail td { background: #fbfdff; }
+  .detail-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .detail h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .detail table { border: 1px solid var(--border); border-radius: 8px; }
+  .detail th, .detail td { padding: 6px 10px; font-size: 12px; }
+  .empty { padding: 36px; text-align: center; color: var(--muted); }
+  .banner {
+    display: none;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+    background: #fef2f2;
+    color: #991b1b;
+    white-space: pre-wrap;
+  }
+  .banner.show { display: block; }
+  #toast {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: #111827;
+    color: #fff;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: .2s ease;
+    pointer-events: none;
+  }
+  #toast.show { opacity: 1; transform: none; }
+  @media (max-width: 760px) {
+    .detail-inner { grid-template-columns: 1fr; }
+    header { padding: 12px 14px; }
+    main { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>配置化接口服务 · 管理控制台</h1>
+  <span id="health" class="pill"><span class="dot"></span><span id="health-text">检查中…</span></span>
+  <span class="spacer"></span>
+  <label class="token">
+    <span class="hint">管理令牌</span>
+    <input id="token" type="password" autocomplete="off" placeholder="X-Admin-Token">
+  </label>
+</header>
+
+<main>
+  <div id="banner" class="banner"></div>
+
+  <section class="cards">
+    <div class="card"><div class="label">接口数</div><div id="stat-endpoints" class="value">-</div></div>
+    <div class="card"><div class="label">路由数</div><div id="stat-routes" class="value">-</div></div>
+    <div class="card"><div class="label">加载耗时</div><div id="stat-cost" class="value">-</div></div>
+    <div class="card"><div class="label">最近加载</div><div id="stat-loaded" class="value small">-</div></div>
+    <div class="card"><div class="label">配置来源</div><div id="stat-sources" class="value small">-</div></div>
+  </section>
+
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="按路径、接口 id、标签、描述过滤…">
+    <button id="refresh" class="primary">刷新列表</button>
+    <button id="reload">重新加载配置</button>
+    <button id="openapi">查看 OpenAPI</button>
+  </div>
+  <div class="hint" style="margin-bottom:10px">点击任意行可展开入参与场景详情；重载失败时服务继续使用旧配置。</div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:88px">方法</th>
+        <th>路径</th>
+        <th style="width:180px">接口 id</th>
+        <th style="width:80px">响应</th>
+        <th style="width:70px">参数</th>
+        <th style="width:70px">场景</th>
+        <th>描述 / 标签</th>
+        <th style="width:92px"></th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="empty" class="empty" hidden>没有匹配的接口</div>
+</main>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var base = location.pathname.replace(/\/+$/, '').replace(/\/ui$/, '');
+  if (!base) base = '';
+  var TOKEN_KEY = 'gateway.adminToken';
+
+  var els = {
+    token: document.getElementById('token'),
+    health: document.getElementById('health'),
+    healthText: document.getElementById('health-text'),
+    banner: document.getElementById('banner'),
+    rows: document.getElementById('rows'),
+    empty: document.getElementById('empty'),
+    search: document.getElementById('search'),
+    refresh: document.getElementById('refresh'),
+    reload: document.getElementById('reload'),
+    openapi: document.getElementById('openapi'),
+    statEndpoints: document.getElementById('stat-endpoints'),
+    statRoutes: document.getElementById('stat-routes'),
+    statCost: document.getElementById('stat-cost'),
+    statLoaded: document.getElementById('stat-loaded'),
+    statSources: document.getElementById('stat-sources'),
+    toast: document.getElementById('toast')
+  };
+
+  var state = { endpoints: [], filter: '', expanded: {} };
+  var toastTimer = null;
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function toast(message) {
+    els.toast.textContent = message;
+    els.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { els.toast.classList.remove('show'); }, 2600);
+  }
+
+  function showMessage(text) {
+    els.banner.textContent = text;
+    els.banner.classList.add('show');
+  }
+
+  function showError(err) {
+    if (!err) { els.banner.classList.remove('show'); return; }
+    var data = err.data || {};
+    var text = '请求失败（HTTP ' + (err.status || '?') + '）';
+    if (data.code) text += ' · ' + data.code;
+    if (data.message) text += '\n' + data.message;
+    if (err.status === 401) text += '\n请在右上角填写正确的管理令牌（X-Admin-Token）。';
+    els.banner.textContent = text;
+    els.banner.classList.add('show');
+  }
+
+  function headers(extra) {
+    var result = Object.assign({}, extra || {});
+    var token = els.token.value.trim();
+    if (token) result['X-Admin-Token'] = token;
+    return result;
+  }
+
+  async function api(path, options) {
+    options = options || {};
+    var response = await fetch(base + path, {
+      method: options.method || 'GET',
+      headers: headers(options.headers),
+      cache: 'no-store'
+    });
+    var text = await response.text();
+    var data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch (e) { data = text; }
+    }
+    if (!response.ok) {
+      var error = new Error('HTTP ' + response.status);
+      error.status = response.status;
+      error.data = data;
+      throw error;
+    }
+    return data;
+  }
+
+  function methodBadges(methods) {
+    var list = methods && methods.length ? methods : ['*'];
+    return list.map(function (m) { return '<span class="method ' + esc(m) + '">' + esc(m) + '</span>'; }).join(' ');
+  }
+
+  function matches(endpoint) {
+    if (!state.filter) return true;
+    var haystack = [endpoint.id, endpoint.path, endpoint.description,
+      (endpoint.tags || []).join(' '), endpoint.responseType,
+      (endpoint.methods || []).join(' ')].join(' ').toLowerCase();
+    return haystack.indexOf(state.filter) !== -1;
+  }
+
+  function paramTable(params) {
+    if (!params || !params.length) return '<div class="muted">无入参声明</div>';
+    return '<table><thead><tr><th>名称</th><th>位置</th><th>类型</th><th>必填</th></tr></thead><tbody>' +
+      params.map(function (p) {
+        return '<tr><td class="mono">' + esc(p.name) + '</td><td>' + esc(p.in) + '</td><td>' +
+          esc(p.type) + '</td><td>' + (p.required ? '是' : '否') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  function scenarioList(scenarios) {
+    if (!scenarios || !scenarios.length) return '<div class="muted">无场景配置</div>';
+    return '<div>' + scenarios.map(function (name) {
+      return '<span class="tag">' + esc(name || '未命名') + '</span>';
+    }).join('') + '</div>';
+  }
+
+  function rowHtml(endpoint, index) {
+    var detailId = 'detail-' + index;
+    var row = '<tr class="item" data-index="' + index + '">' +
+      '<td>' + methodBadges(endpoint.methods) + '</td>' +
+      '<td class="path">' + esc(endpoint.path) + '</td>' +
+      '<td class="mono">' + esc(endpoint.id) + '</td>' +
+      '<td>' + esc(endpoint.responseType) + '</td>' +
+      '<td>' + (endpoint.params ? endpoint.params.length : 0) + '</td>' +
+      '<td>' + (endpoint.scenarios ? endpoint.scenarios.length : 0) + '</td>' +
+      '<td>' + (endpoint.description ? esc(endpoint.description) : '<span class="muted">-</span>') +
+      ((endpoint.tags && endpoint.tags.length)
+        ? '<div>' + endpoint.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>'
+        : '') +
+      '</td>' +
+      '<td class="actions"><button data-copy="' + esc(endpoint.path) + '">复制路径</button></td>' +
+      '</tr>';
+    if (state.expanded[index]) {
+      row += '<tr class="detail" id="' + detailId + '"><td colspan="8"><div class="detail-inner">' +
+        '<div><h4>入参</h4>' + paramTable(endpoint.params) + '</div>' +
+        '<div><h4>场景</h4>' + scenarioList(endpoint.scenarios) +
+        '<h4 style="margin-top:12px">其他</h4><div class="hint">响应类型：' + esc(endpoint.responseType) +
+        ' · 延迟：' + esc(endpoint.delayMs || 0) + 'ms · 启用：' + (endpoint.enabled === false ? '否' : '是') + '</div></div>' +
+        '</div></td></tr>';
+    }
+    return row;
+  }
+
+  function render() {
+    var visible = state.endpoints.filter(matches);
+    els.rows.innerHTML = visible.map(function (e) {
+      return rowHtml(e, state.endpoints.indexOf(e));
+    }).join('');
+    els.empty.hidden = visible.length !== 0;
+  }
+
+  function applyMeta(meta) {
+    els.statEndpoints.textContent = meta.endpointCount == null ? '-' : meta.endpointCount;
+    els.statRoutes.textContent = meta.routeCount == null ? '-' : meta.routeCount;
+    els.statCost.textContent = meta.loadMillis == null ? '-' : meta.loadMillis + ' ms';
+    els.statLoaded.textContent = meta.loadedAt || '-';
+    els.statSources.textContent = (meta.sources && meta.sources.length) ? meta.sources.join('、') : '-';
+  }
+
+  async function load() {
+    els.refresh.disabled = true;
+    try {
+      var data = await api('/endpoints');
+      state.endpoints = data.endpoints || [];
+      applyMeta(data);
+      if (data.warnings && data.warnings.length) {
+        showMessage('配置加载告警：\n' + data.warnings.join('\n'));
+      } else {
+        showError(null);
+      }
+      render();
+    } catch (err) {
+      showError(err);
+      if (err.status === 401) {
+        state.endpoints = [];
+        render();
+      }
+    } finally {
+      els.refresh.disabled = false;
+    }
+  }
+
+  async function reload() {
+    els.reload.disabled = true;
+    try {
+      var data = await api('/reload', { method: 'POST' });
+      toast('配置已重载：' + data.endpointCount + ' 个接口，耗时 ' + data.costMillis + ' ms');
+      showError(null);
+      await load();
+    } catch (err) {
+      showError(err);
+      toast('重载失败，继续使用旧配置');
+    } finally {
+      els.reload.disabled = false;
+    }
+  }
+
+  async function openApi() {
+    try {
+      var response = await fetch(base + '/openapi.json', { headers: headers(), cache: 'no-store' });
+      var text = await response.text();
+      if (!response.ok) {
+        var data = null;
+        try { data = JSON.parse(text); } catch (e) { /* ignore */ }
+        var error = new Error('HTTP ' + response.status);
+        error.status = response.status;
+        error.data = data;
+        throw error;
+      }
+      var blob = new Blob([text], { type: 'application/json' });
+      window.open(URL.createObjectURL(blob), '_blank');
+    } catch (err) {
+      showError(err);
+    }
+  }
+
+  async function health() {
+    try {
+      var data = await api('/health');
+      els.health.classList.remove('down');
+      els.healthText.textContent = 'UP · ' + data.endpointCount + ' 接口 · 运行 ' + data.uptimeSeconds + 's';
+    } catch (err) {
+      els.health.classList.add('down');
+      els.healthText.textContent = 'DOWN';
+    }
+  }
+
+  els.rows.addEventListener('click', function (event) {
+    var copy = event.target.closest('[data-copy]');
+    if (copy) {
+      event.stopPropagation();
+      var text = location.origin + copy.getAttribute('data-copy');
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('已复制：' + text); });
+      return;
+    }
+    var row = event.target.closest('tr.item');
+    if (!row) return;
+    var index = Number(row.getAttribute('data-index'));
+    state.expanded[index] = !state.expanded[index];
+    render();
+  });
+
+  els.search.addEventListener('input', function () {
+    state.filter = els.search.value.trim().toLowerCase();
+    render();
+  });
+  els.refresh.addEventListener('click', load);
+  els.reload.addEventListener('click', reload);
+  els.openapi.addEventListener('click', openApi);
+
+  els.token.value = sessionStorage.getItem(TOKEN_KEY) || '';
+  els.token.addEventListener('change', function () {
+    sessionStorage.setItem(TOKEN_KEY, els.token.value.trim());
+    load();
+    health();
+  });
+
+  load();
+  health();
+})();
+</script>
+</body>
+</html>

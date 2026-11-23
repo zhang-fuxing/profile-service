@@ -1,0 +1,62 @@
+server:
+  port: 3000
+
+spring:
+  application:
+    name: profile-service
+  threads:
+    virtual:
+      enabled: false
+  web:
+    error:
+      include-message: never
+      include-stacktrace: never
+
+gateway:
+  # 管理端点：接口清单 / 热加载 / OpenAPI / 健康检查
+  admin-path: /__gateway
+  admin-enabled: true
+  # 为空表示不校验；生产环境务必配置，并可通过 X-Admin-Token 请求头传入
+  admin-token: ""
+
+  # 接口定义文件，支持通配符与多文件拆分
+  endpoint-files:
+    - classpath:gateway/endpoints/*.yml
+
+  # 也可以直接在下面写接口，适合临时验证
+  endpoints: []
+
+  # 配置写错时直接启动失败，避免带病上线
+  fail-fast: true
+  # 占位符解析不到值时返回 500，避免拼写错误静默变成空串
+  strict-placeholders: true
+  # Accept 与 produces 不匹配时返回 406
+  strict-content-negotiation: true
+  # 请求体上限 2MB
+  max-body-bytes: 2097152
+  # 0 表示关闭文件变更自动热加载，仅保留 POST /__gateway/reload
+  reload-interval-seconds: 0
+
+  access-log:
+    enabled: true
+    slow-threshold-ms: 800
+
+  cors:
+    allowed-origins: ["*"]
+    allowed-methods: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS]
+    allowed-headers: ["*"]
+    exposed-headers: [X-Trace-Id, X-Endpoint]
+    allow-credentials: false
+    max-age: 3600
+
+  api-info:
+    title: profile-service 配置化接口服务
+    version: 1.0.0
+    description: 接口、入参、请求头与响应体均由 YAML 配置驱动，改配置即可改接口行为
+
+logging:
+  pattern:
+    correlation: "[%X{traceId:-}]"
+  level:
+    root: INFO
+    com.example.profileservice: INFO

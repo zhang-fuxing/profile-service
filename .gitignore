@@ -1,0 +1,19 @@
+target/
+*.log
+*.log.*
+
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+.DS_Store
+Thumbs.db
+
+# 本地覆盖配置（不要提交）
+application-local.yml
+config/local/

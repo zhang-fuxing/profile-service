@@ -1,0 +1,51 @@
+version: "1.0"
+endpoints:
+  - id: get-profile
+    path: /api/v1/profiles/{profileId}
+    methods: [GET]
+    description: 查询用户画像（JSON），演示路径变量、查询参数、请求头校验与响应头模板
+    tags: [profile]
+    produces: [application/json]
+    request:
+      params:
+        - name: profileId
+          in: PATH
+          required: true
+          type: LONG
+          pattern: "^[0-9]{1,12}$"
+          description: 用户 ID
+          example: "1001"
+        - name: fields
+          in: QUERY
+          type: STRING
+          default-value: basic
+          description: 返回字段集合，basic/all
+        - name: X-Tenant-Id
+          in: HEADER
+          required: true
+          pattern: "^[A-Za-z0-9_-]{2,32}$"
+          status: 401
+          message: 缺少或非法的租户标识
+        - name: X-Trace-Id
+          in: HEADER
+          description: 调用方链路 ID，可选
+    response:
+      status: 200
+      type: json
+      headers:
+        X-Endpoint: get-profile
+        X-Tenant-Echo: "${header.X-Tenant-Id}"
+        X-Generated-At: "${now:yyyy-MM-dd HH:mm:ss}"
+        Cache-Control: "no-store"
+      json:
+        code: 0
+        message: ok
+        data:
+          profileId: "${params.profileId}"
+          tenantId: "${header.X-Tenant-Id}"
+          fields: "${query.fields}"
+          name: 张三分
+          tags: [vip, active]
+          source: "${endpoint.id}"
+          traceId: "${traceId}"
+          generatedAt: "${now}"

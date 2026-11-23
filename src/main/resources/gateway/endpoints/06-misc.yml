@@ -1,0 +1,92 @@
+version: "1.0"
+endpoints:
+  - id: echo-body
+    path: /api/v1/echo
+    methods: [POST, PUT]
+    description: 原样回显请求体，Content-Type 沿用请求
+    tags: [debug]
+    request:
+      body-required: true
+    response:
+      type: echo
+
+  - id: docs-redirect
+    path: /api/v1/docs/redirect
+    methods: [GET]
+    description: 302 重定向，Location 带链路 ID
+    tags: [debug]
+    response:
+      status: 302
+      type: redirect
+      location: "https://example.com/docs?trace=${traceId}"
+
+  - id: header-echo
+    path: /api/v1/headers
+    methods: [GET]
+    description: 按名引用请求头，未传的请求头输出 null
+    tags: [debug]
+    produces: [application/json]
+    response:
+      type: json
+      json:
+        tenantId: "${header.X-Tenant-Id}"
+        client: "${header.X-Client}"
+        requestId: "${header.X-Request-Id}"
+        clientOrDefault: "${header.X-Client:-unknown}"
+
+  - id: ping
+    path: /api/v1/ping
+    methods: [GET]
+    description: 文本响应，演示内置占位符
+    tags: [debug]
+    produces: [text/plain]
+    response:
+      type: text
+      body: "pong trace=${traceId} at ${now:yyyy-MM-dd HH:mm:ss} nonce=${uuid} seq=${seq}"
+
+  - id: delete-profile
+    path: /api/v1/profiles/{profileId}
+    methods: [DELETE]
+    description: 删除用户画像，返回 204
+    tags: [profile]
+    request:
+      params:
+        - name: profileId
+          in: PATH
+          required: true
+          description: 用户 ID
+    response:
+      status: 204
+      type: empty
+
+  - id: login
+    path: /api/v1/login
+    methods: [POST]
+    description: 表单登录，演示 FORM 入参、敏感字段与响应 Cookie
+    tags: [auth]
+    consumes: [application/x-www-form-urlencoded]
+    produces: [application/json]
+    request:
+      body-required: true
+      params:
+        - name: username
+          in: FORM
+          required: true
+          min-length: 3
+          max-length: 32
+        - name: password
+          in: FORM
+          required: true
+          sensitive: true
+          min-length: 6
+    response:
+      type: json
+      headers:
+        Set-Cookie: "session=${uuid}; Path=/; HttpOnly"
+      json:
+        code: 0
+        message: login ok
+        data:
+          username: "${form.username}"
+          displayName: "${form.username}"
+          loginAt: "${now:yyyy-MM-dd HH:mm:ss}"
