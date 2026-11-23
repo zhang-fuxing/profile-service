@@ -185,6 +185,11 @@ public class CsvRenderer implements BodyRenderer {
 14. 代理透传（转发请求头/查询串、回写状态码）
 15. 请求录制（可查到记录并生成 YAML）
 16. 完整录制与落盘（body 不截断、JSONL 文件包含完整内容）
+17. 假数据占位符（手机号/身份证格式与日期偏移）
+18. XML 数组节点名覆盖
+19. 同名查询参数多值访问
+20. multipart 字段与文件元信息
+21. 文件模板编码覆盖（GBK 等）
 
 ### 8.2 约定
 
@@ -204,11 +209,11 @@ mvn -Dtest=GatewayIntegrationTest test
 
 1. **管理端点**：生产必须配置 `admin-token`（`/endpoints`、`/reload`、`/openapi.json`、`/fault`、`/requests`、`/recording`、`/state` 均校验），或 `admin-enabled: false`；令牌通过环境变量注入，不写进 Git。录制内容可能含完整请求体，`recording.persist-dir` 必须放在受控目录并设置文件权限。
 2. **文件响应**：`file.path` 属于受信配置；禁止把外部可控参数直接拼进路径而不加白名单（路径穿越风险）。需要动态目录时使用枚举/白名单校验。
-3. **请求体**：保持 `max-body-bytes` 限制；大文件上传不在能力范围，走专门的文件服务。
+3. **请求体**：保持 `max-body-bytes` 限制；multipart 文件会整体读入内存，不要用它承接大文件上传，走专门的文件服务。
 4. **敏感信息**：响应中不要回显 Token、密码；参数标 `sensitive: true`。
 5. **跨域**：默认放开仅限开发；生产收敛 `allowed-origins`，不要同时 `*` + `allow-credentials: true`。
 6. **错误信息**：不要返回堆栈、类名、内部路径；`INTERNAL_ERROR` 只给 traceId。
-7. **依赖升级**：Spring Boot / Jackson 大版本升级需回归 29 条端到端用例，并检查 Jackson 3 API 变化。
+7. **依赖升级**：Spring Boot / Jackson 大版本升级需回归 34 条端到端用例，并检查 Jackson 3 API 变化。
 
 ## 10. 可观测性
 
@@ -258,9 +263,9 @@ test(gateway): cover 406 when accept unsupported
 
 ## 13. 已知限制（接手先看）
 
-1. 不支持 multipart 文件上传解析。
-2. 查询串同名参数只取第一个值。
-3. XML 数组节点名固定为 `<item>`。
+1. 不支持大文件上传：multipart 会整包读入内存，没有流式落盘；超过 `max-body-bytes` 直接 413。
+2. 同名查询参数：`${query.x}` 仍取第一个，全部值只能用 `${query.x[i]}` / `${query.x[*]}`。
+3. XML 数组节点名可用 `xml-item-name` 统一覆盖，但同一响应内所有数组共用一个名字。
 4. 占位符不支持表达式运算（如 `${a + b}`），需要运算请扩展函数或提前算好。
 5. `variants` 不支持按 query 参数切换（只按 Accept）；需要参数切换用 `scenarios`。
 6. 自动热加载依赖文件修改时间，jar 内 classpath 资源只能手动 reload 或重启。

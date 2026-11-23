@@ -8,6 +8,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.NullNode;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -82,7 +83,8 @@ public class PlaceholderResolver {
         String expr = expression == null ? "" : expression.trim();
         int defaultIndex = expr.indexOf(":-");
         String fallback = null;
-        if (defaultIndex > 0) {
+        // fake:date:-7 里的 :- 是负号，不是默认值分隔符
+        if (defaultIndex > 0 && !expr.startsWith("fake:date:")) {
             fallback = expr.substring(defaultIndex + 2);
             expr = expr.substring(0, defaultIndex).trim();
         }
@@ -135,7 +137,7 @@ public class PlaceholderResolver {
             return context.declaredValue(expr.substring("params.".length()));
         }
         if (expr.startsWith("query.")) {
-            return context.effectiveValue(ParamLocation.QUERY, expr.substring("query.".length()));
+            return queryValue(expr.substring("query.".length()), context);
         }
         if (expr.startsWith("path.")) {
             return context.effectiveValue(ParamLocation.PATH, expr.substring("path.".length()));
@@ -154,6 +156,12 @@ public class PlaceholderResolver {
         }
         if (expr.startsWith("json.")) {
             return toJavaValue(JsonPathLite.find(context.json(), expr.substring("json.".length())));
+        }
+        if (expr.startsWith("file.")) {
+            return uploadValue(expr.substring("file.".length()), context);
+        }
+        if (expr.startsWith("fake:")) {
+            return fakeValue(expr.substring("fake:".length()));
         }
         if (expr.startsWith("endpoint.")) {
             String field = expr.substring("endpoint.".length());
@@ -223,8 +231,130 @@ public class PlaceholderResolver {
         return declared;
     }
 
-    private Object storeValue(String path, GatewayRequestContext context) {
-        Map<String, Object> values = context.storeValues();
+    private static final String[] SURNAMES = {
+            "赵", "钱", "孙", "李", "周", "吴", "郑", "王", "冯", "陈",
+            "褚", "卫", "蒋", "沈", "韩", "杨", "朱", "秦", "尤", "许"};
+
+    private static final String[] GIVEN_NAMES = {
+            "子涵", "雨桐", "浩然", "思远", "欣怡", "梓萱", "宇航", "嘉怡",
+            "明轩", "若曦", "俊杰", "诗涵", "天佑", "梦琪", "志强", "佳琪",
+            "文博", "静怡", "晨曦", "雅婷"};
+
+    private static final String[] PHONE_PREFIXES = {
+            "130", "131", "132", "133", "135", "136", "137", "138", "139",
+            "150", "151", "152", "155", "156", "157", "158", "159",
+            "176", "177", "178", "180", "181", "182", "183", "185", "186", "187", "188", "189"};
+
+    private static final String[] ID_AREAS = {
+            "110101", "110105", "310101", "310104", "440106", "440305",
+            "330106", "320102", "420106", "510107", "610113", "370102"};
+
+    private static final int[] ID_WEIGHTS = {7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2};
+
+    private static final char[] ID_CHECKSUM = {'1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'};
+
+    private Object fakeValue(String kind) {
+        if (kind == null || kind.isBlank()) {
+            return null;
+        }
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        if (kind.equals("name")) {
+            return SURNAMES[random.nextInt(SURNAMES.length)]
+                    + GIVEN_NAMES[random.nextInt(GIVEN_NAMES.length)];
+        }
+        if (kind.equals("phone")) {
+            return PHONE_PREFIXES[random.nextInt(PHONE_PREFIXES.length)]
+                    + String.format("%08d", random.nextInt(100_000_000));
+        }
+        if (kind.equals("id-card")) {
+            return idCard(random);
+        }
+        if (kind.startsWith("date:")) {
+            return fakeDate(kind.substring("date:".length()));
+        }
+        throw new GatewayException(500, "INVALID_PLACEHOLDER",
+                "fake 用法: ${fake:name} / ${fake:phone} / ${fake:id-card} / ${fake:date:±n}");
+    }
+
+    private String idCard(ThreadLocalRandom random) {
+        String area = ID_AREAS[random.nextInt(ID_AREAS.length)];
+        LocalDate birthday = LocalDate.now()
+                .minusYears(18 + random.nextInt(43))
+                .minusDays(random.nextInt(365));
+        String serial = String.format("%03d", random.nextInt(1000));
+        String first17 = area + birthday.format(DateTimeFormatter.BASIC_ISO_DATE) + serial;
+        int sum = 0;
+        for (int i = 0; i < 17; i++) {
+            sum += Character.digit(first17.charAt(i), 10) * ID_WEIGHTS[i];
+        }
+        return first17 + ID_CHECKSUM[sum % 11];
+    }
+
+    private String fakeDate(String spec) {
+        String value = spec == null ? "" : spec.trim();
+        int colon = value.indexOf(':');
+        String offsetPart = colon > 0 ? value.substring(0, colon) : value;
+        String pattern = colon > 0 ? value.substring(colon + 1) : "yyyy-MM-dd";
+        try {
+            long offset = offsetPart.isEmpty() ? 0 : Long.parseLong(offsetPart.replace("+", ""));
+            return LocalDate.now().plusDays(offset).format(DateTimeFormatter.ofPattern(pattern));
+        } catch (Exception ex) {
+            throw new GatewayException(500, "INVALID_PLACEHOLDER",
+                    "fake:date 用法: ${fake:date:-7} 或 ${fake:date:+3:yyyyMMdd}");
+        }
+    }
+
+    private Object queryValue(String spec, GatewayRequestContext context) {
+        int bracket = spec.lastIndexOf('[');
+        if (bracket > 0 && spec.endsWith("]")) {
+            String name = spec.substring(0, bracket);
+            String index = spec.substring(bracket + 1, spec.length() - 1).trim();
+            List<String> values = context.queryValues() == null ? null : context.queryValues().get(name);
+            if (values == null || values.isEmpty()) {
+                return null;
+            }
+            if ("*".equals(index)) {
+                return values;
+            }
+            try {
+                int position = Integer.parseInt(index);
+                return position >= 0 && position < values.size() ? values.get(position) : null;
+            } catch (NumberFormatException ex) {
+                throw new GatewayException(500, "INVALID_PLACEHOLDER",
+                        "query 多值用法: ${query.tag[0]} 或 ${query.tag[*]}");
+            }
+        }
+        return context.effectiveValue(ParamLocation.QUERY, spec);
+    }
+
+    private Object uploadValue(String spec, GatewayRequestContext context) {
+        if (context.files() == null || context.files().isEmpty() || spec.isEmpty()) {
+            return null;
+        }
+        int dot = spec.indexOf('.');
+        String name = dot > 0 ? spec.substring(0, dot) : spec;
+        UploadedFile file = context.files().get(name);
+        if (file == null) {
+            return null;
+        }
+        if (dot <= 0) {
+            Map<String, Object> summary = new java.util.LinkedHashMap<>();
+            summary.put("filename", file.filename());
+            summary.put("contentType", file.contentType());
+            summary.put("size", file.size());
+            return summary;
+        }
+        return switch (spec.substring(dot + 1)) {
+            case "filename" -> file.filename();
+            case "content-type" -> file.contentType();
+            case "size" -> file.size();
+            case "base64" -> java.util.Base64.getEncoder().encodeToString(file.content());
+            case "text" -> new String(file.content(), java.nio.charset.StandardCharsets.UTF_8);
+            default -> null;
+        };
+    }
+
+    private Object storeValue(String path, GatewayRequestContext context) {        Map<String, Object> values = context.storeValues();
         if (values.containsKey(path)) {
             return values.get(path);
         }

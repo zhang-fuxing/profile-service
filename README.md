@@ -14,7 +14,7 @@
 | 入参校验 | 必填、正则、长度、数值范围、类型转换；失败状态码可按参数配置（如缺租户头返回 401） |
 | 请求头契约 | 声明必填/可选请求头，参与校验、占位符与 OpenAPI 契约 |
 | 响应头定制 | 响应头值支持占位符，可回显租户号、链路 ID、时间戳等 |
-| 多种响应体 | JSON、XML、文本、文件流（含模板渲染）、原样回显、重定向、空响应 |
+| 多种响应体 | JSON、XML（数组节点名可配）、文本、文件流（含模板编码可配）、原样回显、重定向、空响应 |
 | 内容协商 | 同一路径按 `Accept` 返回 JSON 或 XML（`variants`） |
 | 场景剧本 | 按请求头/参数命中不同响应与延迟，模拟上游故障、慢接口、限流 |
 | 运行时开关 | `POST /__gateway/endpoints/{id}/enabled` 即时停用/启用接口，无需改配置或重启 |
@@ -23,6 +23,9 @@
 | 有状态 CRUD | 接口可挂内存 store，支持 list/get/create/update/delete，响应里用 `${store.*}` 引用 |
 | 代理透传 | 配置 `type: proxy` 把请求转发到上游，回写状态码、Content-Type 与关键响应头 |
 | 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；请求头未传在 JSON 里输出 null |
+| 假数据 | `${fake:name}` `${fake:phone}` `${fake:id-card}` `${fake:date:-7}`，生成姓名、手机号、18 位身份证与相对日期 |
+| multipart 上传 | 解析字段与文件，字段进 `form.*`，文件用 `${file.<name>.filename|size|content-type|base64|text}` |
+| 多值查询参数 | 同名 `?tag=a&tag=b` 支持 `${query.tag[1]}` 与 `${query.tag[*]}`，原 `${query.tag}` 仍取第一个 |
 | 统一错误结构 | 所有错误（含 404/405/406/415）返回 `{code,message,status,path,traceId,timestamp}` |
 | 链路追踪 | `X-Request-Id` 继承 + `X-Trace-Id` 回写 + MDC + 访问日志（慢请求 WARN） |
 | 热加载 | `POST /__gateway/reload`；可开启文件变更自动检测 |
@@ -64,7 +67,7 @@ profile-service
     │   ├── application.yml
     │   ├── gateway/endpoints/*.yml   # 接口定义（按业务域拆分）
     │   └── sample/profiles-export.csv
-    └── test  # 29 个端到端用例，真实启动 Tomcat
+    └── test  # 34 个端到端用例，真实启动 Tomcat
 ```
 
 ## 示例接口
@@ -87,6 +90,9 @@ profile-service
 | POST/GET | `/api/v1/todos` | 有状态 CRUD：新增、列出（内存 store） |
 | GET/PUT/DELETE | `/api/v1/todos/{todoId}` | 查询、更新、删除；不存在返回 404 |
 | GET | `/api/v1/proxy/ping` | 代理透传：`X-Upstream` 指定上游，转发 `X-Request-Id` |
+| GET | `/api/v1/demo/fake` | 假数据：姓名、手机号、身份证、相对日期 |
+| GET | `/api/v1/demo/query` | 同名查询参数：`?tag=a&tag=b` |
+| POST | `/api/v1/demo/upload` | multipart：字段 + 文件元信息 |
 
 ```bash
 # JSON 查询：响应里的 tenantId 来自请求头
@@ -115,6 +121,13 @@ curl 'http://localhost:3000/api/v1/todos'
 
 # 代理透传（上游地址由请求头指定）
 curl -H 'X-Upstream: http://127.0.0.1:3000' -H 'X-Request-Id: demo' 'http://localhost:3000/api/v1/proxy/ping'
+
+# 假数据与多值查询
+curl 'http://localhost:3000/api/v1/demo/fake'
+curl 'http://localhost:3000/api/v1/demo/query?tag=a&tag=b'
+
+# multipart 上传
+curl -X POST -F 'title=hello' -F 'avatar=@README.md' 'http://localhost:3000/api/v1/demo/upload'
 
 # 运行时停用/启用接口
 curl -X POST 'http://localhost:3000/__gateway/endpoints/ping/enabled?enabled=false'
@@ -179,10 +192,10 @@ gateway:
 
 ## 设计边界
 
-- 本服务面向**接口模拟、契约桩、集成测试联调**；代理透传只做按接口声明的转发，不做全站反向代理；store 与录制数据都在内存里，不持久化。
+- 本服务面向**接口模拟、契约桩、集成测试联调**；代理透传只做按接口声明的转发，不做全站反向代理；store 与录制数据都在内存里，不持久化（录制可按配置落盘 JSONL）。
 - 配置等同于代码：`file:` 路径、管理端点令牌都需要评审与权限控制。
-- 请求体暂不支持 multipart 文件上传（会被跳过解析）。
-- 查询串同名参数取第一个值。
+- multipart 字段和文件会读入内存，整体受 `max-body-bytes` 限制；大文件上传请走专门的文件服务。
+- 同名查询参数默认取第一个值，需要全部值时用 `${query.x[i]}` 或 `${query.x[*]}`。
 
 ## 文档
 

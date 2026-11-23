@@ -20,6 +20,10 @@ public final class GatewayRequestContext {
 
     private final Map<String, String> query;
 
+    private final Map<String, java.util.List<String>> queryValues;
+
+    private final Map<String, UploadedFile> files;
+
     private final Map<String, String> headers;
 
     private final Map<String, String> cookies;
@@ -42,9 +46,11 @@ public final class GatewayRequestContext {
                                  HttpServletRequest request,
                                  Map<String, String> pathVariables,
                                  Map<String, String> query,
+                                 Map<String, java.util.List<String>> queryValues,
                                  Map<String, String> headers,
                                  Map<String, String> cookies,
                                  Map<String, String> form,
+                                 Map<String, UploadedFile> files,
                                  byte[] rawBody,
                                  String bodyCharset,
                                  JsonNode json,
@@ -53,6 +59,8 @@ public final class GatewayRequestContext {
         this.request = request;
         this.pathVariables = pathVariables;
         this.query = query;
+        this.queryValues = queryValues;
+        this.files = files;
         this.headers = headers;
         this.cookies = cookies;
         this.form = form;
@@ -76,6 +84,16 @@ public final class GatewayRequestContext {
 
     public Map<String, String> query() {
         return query;
+    }
+
+    /** 同名查询参数的完整取值列表。 */
+    public Map<String, java.util.List<String>> queryValues() {
+        return queryValues;
+    }
+
+    /** multipart 上传的文件，key 为表单字段名。 */
+    public Map<String, UploadedFile> files() {
+        return files;
     }
 
     public Map<String, String> headers() {

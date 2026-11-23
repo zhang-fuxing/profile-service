@@ -40,6 +40,9 @@ public class ResponseDefinition {
     /** 结构化 XML 响应体，顶层必须是单键对象，{@code @xxx} 键表示属性。 */
     private Object xml;
 
+    /** XML 数组使用的子元素名，默认 {@code item}。 */
+    private String xmlItemName = "item";
+
     /** 文件流响应。 */
     private FileDefinition file;
 
@@ -142,6 +145,14 @@ public class ResponseDefinition {
 
     public void setXml(Object xml) {
         this.xml = xml;
+    }
+
+    public String getXmlItemName() {
+        return xmlItemName == null || xmlItemName.isBlank() ? "item" : xmlItemName.trim();
+    }
+
+    public void setXmlItemName(String xmlItemName) {
+        this.xmlItemName = xmlItemName;
     }
 
     public FileDefinition getFile() {

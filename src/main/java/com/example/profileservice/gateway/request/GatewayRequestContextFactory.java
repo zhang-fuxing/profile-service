@@ -4,8 +4,10 @@ import com.example.profileservice.gateway.config.GatewayProperties;
 import com.example.profileservice.gateway.model.EndpointDefinition;
 import com.example.profileservice.gateway.support.GatewayAttributes;
 import com.example.profileservice.gateway.support.GatewayException;
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.Part;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -14,9 +16,11 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -40,12 +44,21 @@ public class GatewayRequestContextFactory {
                                         Map<String, String> pathVariables) {
         MediaType mediaType = parseMediaType(request.getContentType());
         boolean form = mediaType != null && MediaType.APPLICATION_FORM_URLENCODED.isCompatibleWith(mediaType);
+        boolean multipart = isMultipart(mediaType);
         Map<String, String> formParams = form ? firstValues(request.getParameterMap()) : Map.of();
+        Map<String, UploadedFile> files = Map.of();
+        boolean multipartContent = false;
         Charset charset = mediaType != null && mediaType.getCharset() != null
                 ? mediaType.getCharset() : StandardCharsets.UTF_8;
 
         byte[] rawBody = null;
-        if (!form && hasBody(request) && !isMultipart(mediaType)) {
+        if (multipart) {
+            MultipartData data = parseMultipart(request, charset);
+            formParams = data.fields();
+            files = data.files();
+            multipartContent = !formParams.isEmpty() || !files.isEmpty();
+            request.setAttribute(GatewayAttributes.REQUEST_BODY, data.summary().getBytes(StandardCharsets.UTF_8));
+        } else if (!form && hasBody(request)) {
             rawBody = readBody(request);
             request.setAttribute(GatewayAttributes.REQUEST_BODY, rawBody);
         }
@@ -62,7 +75,8 @@ public class GatewayRequestContextFactory {
 
         if (endpoint.getRequest().isBodyRequired()
                 && (rawBody == null || rawBody.length == 0)
-                && formParams.isEmpty()) {
+                && formParams.isEmpty()
+                && !multipartContent) {
             throw new GatewayException(400, "BODY_REQUIRED", "该接口要求请求体不能为空");
         }
 
@@ -72,13 +86,68 @@ public class GatewayRequestContextFactory {
                 request,
                 pathVariables,
                 QueryStrings.parse(request.getQueryString()),
+                QueryStrings.parseAll(request.getQueryString()),
                 headers(request),
                 cookies(request),
                 formParams,
+                files,
                 rawBody,
                 charset.name(),
                 json,
                 traceId);
+    }
+
+    private MultipartData parseMultipart(HttpServletRequest request, Charset requestCharset) {
+        int limit = properties.getMaxBodyBytes();
+        if (request.getContentLengthLong() > limit) {
+            throw new GatewayException(413, "PAYLOAD_TOO_LARGE", "请求体超过上限 " + limit + " 字节");
+        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        Map<String, UploadedFile> files = new LinkedHashMap<>();
+        long total = 0;
+        try {
+            Collection<Part> parts = request.getParts();
+            for (Part part : parts) {
+                byte[] bytes = part.getInputStream().readAllBytes();
+                total += bytes.length;
+                if (total > limit) {
+                    throw new GatewayException(413, "PAYLOAD_TOO_LARGE", "请求体超过上限 " + limit + " 字节");
+                }
+                String filename = part.getSubmittedFileName();
+                if (filename != null && !filename.isBlank()) {
+                    files.putIfAbsent(part.getName(), new UploadedFile(
+                            filename, part.getContentType(), bytes.length, bytes));
+                } else {
+                    fields.putIfAbsent(part.getName(), new String(bytes, requestCharset));
+                }
+            }
+        } catch (GatewayException ex) {
+            throw ex;
+        } catch (IllegalStateException ex) {
+            throw new GatewayException(413, "PAYLOAD_TOO_LARGE",
+                    "multipart 请求超过容器上限: " + ex.getMessage(), ex);
+        } catch (ServletException | IOException ex) {
+            throw new GatewayException(400, "MULTIPART_PARSE_FAILED",
+                    "multipart 解析失败: " + ex.getMessage(), ex);
+        }
+
+        StringBuilder summary = new StringBuilder("[multipart]");
+        if (!fields.isEmpty()) {
+            summary.append(" fields=").append(fields.keySet());
+        }
+        if (!files.isEmpty()) {
+            summary.append(" files=[");
+            files.forEach((name, file) -> summary.append(name).append('(')
+                    .append(file.filename()).append(", ").append(file.size())
+                    .append(" bytes, ").append(file.contentType()).append(") "));
+            summary.append(']');
+        }
+        return new MultipartData(fields, files, summary.toString());
+    }
+
+    private record MultipartData(Map<String, String> fields,
+                                 Map<String, UploadedFile> files,
+                                 String summary) {
     }
 
     private byte[] readBody(HttpServletRequest request) {

@@ -292,3 +292,75 @@ endpoints:
       type: json
       json:
         username: "${form.username}"
+
+  - id: test-fake
+    path: /test/fake
+    methods: [GET]
+    produces: [application/json]
+    response:
+      type: json
+      json:
+        name: "${fake:name}"
+        phone: "${fake:phone}"
+        idCard: "${fake:id-card}"
+        birthday: "${fake:date:-30}"
+        today: "${fake:date:0}"
+        compact: "${fake:date:+7:yyyyMMdd}"
+
+  - id: test-xml-items
+    path: /test/xml-items
+    methods: [GET]
+    produces: [application/xml]
+    response:
+      type: xml
+      xml-item-name: record
+      xml:
+        list:
+          total: 2
+          items:
+            - id: 1
+              name: alpha
+            - id: 2
+              name: beta
+
+  - id: test-query-multi
+    path: /test/query-multi
+    methods: [GET]
+    produces: [application/json]
+    response:
+      type: json
+      json:
+        first: "${query.tag}"
+        second: "${query.tag[1]}"
+        all: "${query.tag[*]}"
+
+  - id: test-upload
+    path: /test/upload
+    methods: [POST]
+    consumes: [multipart/form-data]
+    produces: [application/json]
+    request:
+      body-required: true
+      params:
+        - name: title
+          in: FORM
+          required: true
+    response:
+      type: json
+      json:
+        title: "${form.title}"
+        filename: "${file.avatar.filename}"
+        size: "${file.avatar.size}"
+        contentType: "${file.avatar.content-type}"
+        preview: "${file.avatar.text}"
+
+  - id: test-file-gbk
+    path: /test/file-gbk
+    methods: [GET]
+    response:
+      type: file
+      file:
+        path: classpath:gateway/gbk-sample.txt
+        filename: gbk-sample.txt
+        render-template: true
+        encoding: GBK

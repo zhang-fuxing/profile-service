@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -238,7 +239,7 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(18, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(23, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         HttpResponse<String> reload = exchange("POST", "/__gateway/reload", Map.of(), null);
@@ -404,6 +405,76 @@ class GatewayIntegrationTest {
         }
         assertTrue(archived.toString().contains(marker), "落盘文件应包含完整的 6000 字符请求体");
         assertTrue(archived.toString().contains("replayYaml"));
+    }
+
+    @Test
+    void fakePlaceholdersGeneratePlausibleData() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/fake", Map.of(), null);
+        assertEquals(200, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertTrue(body.get("name").asText().length() >= 2);
+        assertTrue(body.get("phone").asText().matches("1[3-9]\\d{9}"));
+        assertTrue(body.get("idCard").asText().matches("\\d{17}[0-9X]"));
+        assertEquals(java.time.LocalDate.now().minusDays(30).toString(), body.get("birthday").asText());
+        assertEquals(java.time.LocalDate.now().toString(), body.get("today").asText());
+        assertEquals(java.time.LocalDate.now().plusDays(7)
+                .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE), body.get("compact").asText());
+    }
+
+    @Test
+    void xmlArrayItemNameIsConfigurable() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/xml-items", Map.of(), null);
+        assertEquals(200, response.statusCode());
+        assertTrue(response.body().contains("<items>"));
+        assertTrue(response.body().contains("<record>"));
+        assertTrue(response.body().contains("<name>alpha</name>"));
+        assertFalse(response.body().contains("<item>"));
+    }
+
+    @Test
+    void duplicateQueryParametersExposeAllValues() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/query-multi?tag=a&tag=b&tag=c", Map.of(), null);
+        assertEquals(200, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals("a", body.get("first").asText());
+        assertEquals("b", body.get("second").asText());
+        assertEquals(3, body.get("all").size());
+        assertEquals("c", body.get("all").get(2).asText());
+    }
+
+    @Test
+    void multipartUploadExposesFieldsAndFileMetadata() throws Exception {
+        String boundary = "----gatewayTestBoundary";
+        String payload = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"title\"\r\n\r\n"
+                + "hello upload\r\n"
+                + "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"avatar\"; filename=\"note.txt\"\r\n"
+                + "Content-Type: text/plain\r\n\r\n"
+                + "file-body-123\r\n"
+                + "--" + boundary + "--\r\n";
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/test/upload"))
+                .timeout(Duration.ofSeconds(15))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertEquals(200, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals("hello upload", body.get("title").asText());
+        assertEquals("note.txt", body.get("filename").asText());
+        assertEquals("file-body-123".length(), body.get("size").asInt());
+        assertTrue(body.get("contentType").asText().startsWith("text/plain"));
+        assertEquals("file-body-123", body.get("preview").asText());
+    }
+
+    @Test
+    void fileTemplateEncodingCanBeOverridden() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/test/file-gbk"))
+                .timeout(Duration.ofSeconds(15)).GET().build();
+        byte[] bytes = client.send(request, HttpResponse.BodyHandlers.ofByteArray()).body();
+        String expected = "你好 GBK 编码\n第二行：示例";
+        assertArrayEquals(expected.getBytes(java.nio.charset.Charset.forName("GBK")), bytes);
     }
 
     private HttpResponse<String> exchange(String method,

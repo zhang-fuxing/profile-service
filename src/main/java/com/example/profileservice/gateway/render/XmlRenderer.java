@@ -39,7 +39,7 @@ public class XmlRenderer implements BodyRenderer {
         if (definition.getXml() != null) {
             Object tree = TreeRenderer.render(definition.getXml(), placeholderResolver, context);
             try {
-                text = XmlWriter.write(tree);
+                text = XmlWriter.write(tree, definition.getXmlItemName());
             } catch (IllegalArgumentException ex) {
                 throw new GatewayException(500, "INVALID_XML_RESPONSE", ex.getMessage(), ex);
             }

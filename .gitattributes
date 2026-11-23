@@ -5,3 +5,5 @@
 *.jar binary
 *.png binary
 *.jpg binary
+# GBK 测试样本保持原始字节，不做换行归一
+src/test/resources/gateway/gbk-sample.txt -text

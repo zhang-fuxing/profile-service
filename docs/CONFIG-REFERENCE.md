@@ -95,7 +95,9 @@ endpoints:
 | --- | --- | --- | --- |
 | `params` | list | `[]` | 入参声明，见 2.2.1 |
 | `required-headers` | list | `[]` | 必填请求头快捷写法，缺失返回 400 `HEADER_REQUIRED` |
-| `body-required` | bool | `false` | 表单/JSON/文本请求体不能为空 |
+| `body-required` | bool | `false` | 表单/JSON/文本/multipart 请求体不能为空 |
+
+`application/x-www-form-urlencoded` 与 `multipart/form-data` 都会被解析：普通字段进入 `form.*`，文件可按字段名用 `file.<name>.*` 引用。multipart 文件内容会读入内存，整体受 `max-body-bytes` 限制。
 
 #### 2.2.1 `param`
 
@@ -131,6 +133,7 @@ endpoints:
 | `body` | string | — | 字符串模板（JSON 类型会做语法校验） |
 | `json` | object | — | 结构化 JSON，字符串值支持占位符 |
 | `xml` | object | — | 结构化 XML，见 2.3.1 |
+| `xml-item-name` | string | `item` | XML 数组使用的子元素名（全局作用于该响应内的所有数组） |
 | `file` | object | — | 文件流，见 2.4 |
 | `store` | object | — | 有状态 CRUD 操作，见 2.6 |
 | `proxy` | object | — | 代理透传到上游，见 2.7 |
@@ -163,6 +166,7 @@ xml:
 | `attachment` | bool | `true` | `attachment` / `inline` |
 | `content-type` | string | 按扩展名 | 可覆盖 |
 | `render-template` | bool | `false` | 是否把文本文件内容当模板渲染（CSV/TXT/XML/HTML） |
+| `encoding` | string | `UTF-8` | 模板读写编码（如 `GBK`），仅在 `render-template=true` 时生效 |
 
 ### 2.5 `scenario`
 
@@ -248,7 +252,8 @@ response:
 | --- | --- | --- |
 | `params.<name>` | `${params.profileId}` | 已解析入参（保留类型） |
 | `<name>` | `${profileId}` | 等价于 `params.<name>` |
-| `query.<key>` | `${query.fields}` | 查询参数生效值（含默认值） |
+| `query.<key>` | `${query.fields}` | 查询参数生效值（含默认值）；同名参数只取第一个 |
+| `query.<key>[i]` / `query.<key>[*]` | `${query.tag[1]}` / `${query.tag[*]}` | 同名查询参数的第 i 个值 / 全部值（数组） |
 | `path.<var>` | `${path.id}` | 路径变量 |
 | `header.<name>` | `${header.X-Tenant-Id}` | 请求头，大小写不敏感；未传时输出 `null` |
 | `cookie.<name>` | `${cookie.sid}` | Cookie |
@@ -265,6 +270,11 @@ response:
 | `method` / `path` / `queryString` | `${method}` | 请求元信息 |
 | `random:<n>` | `${random:8}` | n 位随机数字（返回数值） |
 | `random-int:<min>,<max>` | `${random-int:100,999}` | 区间随机整数 |
+| `fake:name` | `${fake:name}` | 随机中文姓名 |
+| `fake:phone` | `${fake:phone}` | 随机 11 位手机号（合法号段） |
+| `fake:id-card` | `${fake:id-card}` | 随机 18 位身份证号，校验位正确 |
+| `fake:date:±n` | `${fake:date:-7}` / `${fake:date:+3:yyyyMMdd}` | 相对今天偏移 n 天，可追加日期格式 |
+| `file.<name>.<field>` | `${file.avatar.filename}` | multipart 文件：`filename`/`content-type`/`size`/`base64`/`text` |
 | `store.item` / `store.items` / `store.count` | `${store.items}` | 当前 store 操作结果：单条/全部/数量 |
 | `store.item.<field>` | `${store.item.title}` | 单条记录字段 |
 | `:-` 默认值 | `${json.nickname:-匿名}` | 解析不到时使用默认值 |
@@ -274,7 +284,8 @@ response:
 - 结构化 `json`/`xml` 中，**整体**就是一个占位符时保留原始类型（数字/布尔/数组/对象）；混在文本里则转成字符串。
 - 已声明但未传的可选参数返回空串，不会触发严格模式报错。
 - 请求头（`header.<name>`，以及声明为 `in: HEADER` 的可选入参）未传时输出 null，不报占位符错误：结构化 JSON 里是 `null` 值，XML 里是空元素，文本/响应头/文件模板里是字符串 `null`。需要别的值时用 `${header.X-Token:-默认值}`，兜底优先于 null。
-- `random`/`uuid`/`seq` 每次出现独立求值；需要多处一致时先落到一个字段，或使用请求级常量（`traceId`）。
+- `random`/`uuid`/`seq`/`fake:*` 每次出现独立求值；需要多处一致时先落字段，或使用请求级常量（`traceId`）。
+- `fake:date:±n` 中的 `:-` 是负号，不会被当成默认值分隔符。
 
 ## 4. 启动期校验清单
 
@@ -284,10 +295,11 @@ response:
 - `PATH` 参数必须出现在 path 模板中；参数重复声明
 - 正则、日期格式可编译；`min-length ≤ max-length`、`min ≤ max`
 - 响应体与类型匹配：`json`/`xml` 需有 `json`/`xml`/`body`，`file` 需 `file.path`，`redirect` 需 `location`
-- XML 顶层单键、元素名合法
+- XML 顶层单键、元素名合法；`xml-item-name` 合法
 - 场景必须有 `when`
 - `store` 必须有 `name` 与合法 `operation`；`proxy` 必须有 `base-url`
-- 占位符：括号配对、命名空间合法、未声明参数名报错
+- `file.encoding` 必须是 JVM 支持的字符集
+- 占位符：括号配对、命名空间合法、未声明参数名报错；`fake:` 只接受 name/phone/id-card/date
 - 条件至少有一个判定字段
 
 任何一条失败：`fail-fast=true` 阻止启动；`false` 打印 ERROR 后继续。
@@ -297,8 +309,8 @@ response:
 1. **重复占位符生成不同随机值**：`Location` 和 body 都写 `${random:8}` 会得到两个值。
 2. **可选查询参数**：直接 `${query.x}` 是安全的（声明过就返回空串）；未声明的键请用 `${query.x:-}`，否则严格模式 500。
 3. **JSON 模板转义**：`body` 模板里手工拼 JSON 时，字符串值要自行转义；优先用结构化 `json`。
-4. **XML 数组**：统一 `<item>`，需要自定义节点名请用 `body`。
+4. **XML 数组**：默认 `<item>`，可用 `response.xml-item-name` 改成 `<record>` 等；该名称作用于本响应内所有数组。
 5. **文件路径**：`file:` 前缀既可读 classpath 也可读磁盘；配置等同代码，必须评审。
 6. **管理端点**：生产环境配置 `admin-token` 或 `admin-enabled: false`。
-7. **表单与 multipart**：multipart 不解析，表单仅支持 `application/x-www-form-urlencoded`。
+7. **multipart**：字段和文件会读入内存，受 `max-body-bytes` 限制；同名文件只保留第一个，原始报文不会整体记录，录制里只写字段名和文件元信息。
 8. **完整录制的代价**：`full-capture`/`persist-enabled` 会缓存完整响应体，文件下载类接口可能占用大量内存；同时落盘内容含真实请求体，目录要按敏感数据管理，`DELETE /requests` 不会删除已落盘文件。

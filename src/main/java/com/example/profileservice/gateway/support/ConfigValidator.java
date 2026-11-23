@@ -48,7 +48,7 @@ public class ConfigValidator {
             Set.of("header", "query", "path", "cookie", "form", "json", "body");
 
     private static final Set<String> NAMESPACES =
-            Set.of("params", "query", "path", "header", "cookie", "form", "json", "endpoint", "store");
+            Set.of("params", "query", "path", "header", "cookie", "form", "json", "endpoint", "store", "file");
 
     private static final Set<String> BUILTINS =
             Set.of("uuid", "seq", "now", "timestamp", "traceId", "trace-id", "body",
@@ -303,6 +303,9 @@ public class ConfigValidator {
                             errors.add(label + ": XML 根元素名非法: " + rootName);
                         }
                     }
+                    if (!isXmlName(response.getXmlItemName())) {
+                        errors.add(label + ": xml-item-name 非法: " + response.getXmlItemName());
+                    }
                     walkTreeTexts(response.getXml(), label + ".xml", knownNames, errors);
                 }
             }
@@ -313,6 +316,13 @@ public class ConfigValidator {
                 } else {
                     checkPlaceholders(file.getPath(), label + ".file.path", knownNames, errors);
                     checkPlaceholders(file.getFilename(), label + ".file.filename", knownNames, errors);
+                    if (!isBlank(file.getEncoding())) {
+                        try {
+                            java.nio.charset.Charset.forName(file.getEncoding().trim());
+                        } catch (Exception ex) {
+                            errors.add(label + ": 不支持的文件编码 " + file.getEncoding());
+                        }
+                    }
                 }
             }
             case "redirect" -> {
@@ -431,11 +441,19 @@ public class ConfigValidator {
     private void validateExpression(String expression, String where, Set<String> knownNames, List<String> errors) {
         String expr = expression;
         int defaultIndex = expr.indexOf(":-");
-        if (defaultIndex > 0) {
+        if (defaultIndex > 0 && !expr.startsWith("fake:date:")) {
             expr = expr.substring(0, defaultIndex).trim();
         }
         if (expr.isEmpty()) {
             errors.add(where + ": 占位符表达式为空");
+            return;
+        }
+        if (expr.startsWith("fake:")) {
+            String kind = expr.substring("fake:".length());
+            if (!kind.equals("name") && !kind.equals("phone") && !kind.equals("id-card")
+                    && !kind.startsWith("date:")) {
+                errors.add(where + ": fake 占位符仅支持 name/phone/id-card/date:±n，收到 " + expr);
+            }
             return;
         }
         if (expr.startsWith("now:")) {

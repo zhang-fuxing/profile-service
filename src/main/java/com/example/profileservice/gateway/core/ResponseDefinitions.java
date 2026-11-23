@@ -32,7 +32,10 @@ public final class ResponseDefinitions {
         result.setBody(variant.getBody());
         result.setJson(variant.getJson());
         result.setXml(variant.getXml());
+        result.setXmlItemName(variant.getXmlItemName());
         result.setFile(variant.getFile());
+        result.setProxy(variant.getProxy());
+        result.setStore(variant.getStore());
         result.setLocation(variant.getLocation());
         result.setPretty(variant.isPretty() || base.isPretty());
         return result;

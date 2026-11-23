@@ -204,3 +204,52 @@ endpoints:
         path: /api/v1/ping
         timeout-ms: 2000
         forward-headers: [X-Request-Id]
+
+  - id: demo-fake
+    path: /api/v1/demo/fake
+    methods: [GET]
+    produces: [application/json]
+    description: 生成姓名、手机号、身份证与相对日期
+    tags: [demo]
+    response:
+      type: json
+      json:
+        name: "${fake:name}"
+        phone: "${fake:phone}"
+        idCard: "${fake:id-card}"
+        birthday: "${fake:date:-30}"
+        nextWeek: "${fake:date:+7:yyyyMMdd}"
+
+  - id: demo-query-multi
+    path: /api/v1/demo/query
+    methods: [GET]
+    produces: [application/json]
+    description: 同名查询参数的多值访问
+    tags: [demo]
+    response:
+      type: json
+      json:
+        first: "${query.tag}"
+        all: "${query.tag[*]}"
+
+  - id: demo-upload
+    path: /api/v1/demo/upload
+    methods: [POST]
+    consumes: [multipart/form-data]
+    produces: [application/json]
+    description: 解析 multipart 字段与文件元信息
+    tags: [demo]
+    request:
+      body-required: true
+      params:
+        - name: title
+          in: FORM
+          required: true
+    response:
+      type: json
+      json:
+        title: "${form.title}"
+        filename: "${file.avatar.filename}"
+        size: "${file.avatar.size}"
+        contentType: "${file.avatar.content-type}"
+        preview: "${file.avatar.text}"

@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -82,11 +82,13 @@ public class FileRenderer implements BodyRenderer {
         }
 
         if (file.isRenderTemplate()) {
+            Charset charset = templateCharset(file.getEncoding());
             String template;
             try (InputStream inputStream = resource.getInputStream()) {
-                template = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+                template = new String(inputStream.readAllBytes(), charset);
             }
-            byte[] bytes = placeholderResolver.render(template, context).getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = placeholderResolver.render(template, context).getBytes(charset);
+            response.setCharacterEncoding(charset.name());
             response.setContentLength(bytes.length);
             response.getOutputStream().write(bytes);
             return;
@@ -98,6 +100,17 @@ public class FileRenderer implements BodyRenderer {
         }
         try (InputStream inputStream = resource.getInputStream()) {
             inputStream.transferTo(response.getOutputStream());
+        }
+    }
+
+    private Charset templateCharset(String encoding) {
+        if (encoding == null || encoding.isBlank()) {
+            return java.nio.charset.StandardCharsets.UTF_8;
+        }
+        try {
+            return Charset.forName(encoding.trim());
+        } catch (Exception ex) {
+            throw new GatewayException(500, "INVALID_FILE_ENCODING", "不支持的文件编码: " + encoding);
         }
     }
 

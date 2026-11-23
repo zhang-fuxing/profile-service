@@ -28,6 +28,9 @@ public class FileDefinition {
     /** 是否把文件内容当作文本模板做占位符渲染（适合 CSV/TXT/XML/HTML 导出）。 */
     private boolean renderTemplate;
 
+    /** 模板读写编码，默认 UTF-8；仅在 render-template=true 时生效。 */
+    private String encoding = "UTF-8";
+
     public String getPath() {
         return path;
     }
@@ -66,5 +69,13 @@ public class FileDefinition {
 
     public void setRenderTemplate(boolean renderTemplate) {
         this.renderTemplate = renderTemplate;
+    }
+
+    public String getEncoding() {
+        return encoding;
+    }
+
+    public void setEncoding(String encoding) {
+        this.encoding = encoding;
     }
 }

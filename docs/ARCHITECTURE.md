@@ -48,7 +48,7 @@ Tomcat
       → GatewayHandlerAdapter
           → GatewayEndpointExecutor
               0. RuntimeControls：接口开关 → 故障注入（可选延迟/错误）
-              1. RequestContextFactory：解析查询串/头/Cookie/表单/请求体（限 2MB）
+              1. RequestContextFactory：解析查询串（保留同名多值）/头/Cookie/表单/multipart/请求体（限 2MB）
               2. ParamResolver：默认值 → 必填 → 正则/长度/范围 → 类型转换
               3. ScenarioSelector：场景命中 → Accept 选变体 → 得出响应与延迟
               4. StoreExecutor：list/get/create/update/delete 写入请求级 store 结果
@@ -112,7 +112,9 @@ Tomcat
 - 占位符命名空间读取**生效值**：已声明参数优先（含默认值、类型转换），已声明但未传的可选参数返回空串，不会报 500。
 - 请求头是例外：`header.<name>` 与声明为 `in: HEADER` 的可选入参缺失时输出 null（结构化 JSON 为 `null` 值，文本/响应头为字符串 `null`），既不让模板报 500，也不退化成空串；`:-默认值` 仍然优先生效。
 - 未声明且不存在 → `strict-placeholders=true` 时 500，避免拼写错误静默变空串；可用 `:-默认值` 兜底。
-- 内置函数（`uuid`/`seq`/`now`/`random` 等）**每次出现独立求值**。需要「同一值多处复用」时，先赋值给结构化字段，或使用 `traceId` 这类请求级常量。
+- 内置函数（`uuid`/`seq`/`now`/`random`/`fake:*` 等）**每次出现独立求值**。需要「同一值多处复用」时，先赋值给结构化字段，或使用 `traceId` 这类请求级常量。
+- 同名查询参数同时保留「首个值」与「完整列表」：`${query.tag}` 兼容旧语义取第一个，`${query.tag[i]}` / `${query.tag[*]}` 取指定位置或数组。
+- multipart：字段写入 `form`，文件保存为 `UploadedFile(filename, contentType, size, bytes)`，通过 `file.<name>.*` 读取；原始 multipart 报文不进入 `body`。
 
 ## 8. 响应渲染
 
@@ -128,6 +130,8 @@ void render(def, context, response);
 新增类型 = 新增一个 `@Component` 实现，`ResponseRendererRegistry` 自动收录；重复 type 启动即报错。
 
 `proxy` 用 JDK `HttpClient` 发起请求，方法/请求体原样透传，只回写安全且必要的响应头；`store` 不是渲染器，它在渲染前修改上下文（`store.item` 等），因此任何响应类型都能配合使用。
+
+XML 结构渲染由 `XmlWriter` 完成，数组子元素名来自 `response.xml-item-name`（默认 `item`）；文件模板按 `file.encoding` 读写，默认 UTF-8。
 
 `variants` 内容协商在 `ScenarioSelector` 内完成，变体只写差异，状态码/公共响应头从外层继承（`ResponseDefinitions.inherit`）。
 
