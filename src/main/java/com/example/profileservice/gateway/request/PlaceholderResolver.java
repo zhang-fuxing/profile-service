@@ -55,7 +55,7 @@ public class PlaceholderResolver {
     /**
      * 请求头缺失时返回 JSON null。请求头属于可选元数据，缺失是常态，
      * 因此不参与 strict-placeholders 报错，也不返回空串（空串在 JSON 里会变成 ""，容易被误读）。
-     * 结构化 json 里渲染为 null；文本/响应头/文件模板里经 {@link NullNode#asText()} 输出 "null"。
+     * 结构化 json 里渲染为 null；文本/响应头/文件模板里经 {@link NullNode#asString()} 输出 "null"。
      */
     private static final JsonNode MISSING_HEADER_VALUE = NullNode.getInstance();
 
@@ -83,7 +83,7 @@ public class PlaceholderResolver {
      * 渲染模板中的全部占位符。
      */
     public String render(String template, GatewayRequestContext context) {
-        if (template == null || template.isEmpty() || template.indexOf("${") < 0) {
+        if (template == null || !template.contains("${")) {
             return template;
         }
         Matcher matcher = PLACEHOLDER.matcher(template);
@@ -120,7 +120,7 @@ public class PlaceholderResolver {
             }
             if (properties.isStrictPlaceholders()) {
                 throw new GatewayException(500, "PLACEHOLDER_NOT_FOUND",
-                        "占位符 ${" + expression.trim() + "} 无法解析，接口 " + context.endpoint().getId());
+                        "占位符 ${" + expr + "} 无法解析，接口 " + context.endpoint().getId());
             }
             return null;
         }
@@ -332,8 +332,8 @@ public class PlaceholderResolver {
         if (node == null || node.isNull() || node.isMissingNode()) {
             return null;
         }
-        if (node.isTextual()) {
-            return node.asText();
+        if (node.isString()) {
+            return node.asString();
         }
         if (node.isNumber()) {
             return node.numberValue();
@@ -352,7 +352,7 @@ public class PlaceholderResolver {
             if (node.isNull() || node.isMissingNode()) {
                 return "null";
             }
-            return node.isValueNode() ? node.asText() : node.toString();
+            return node.isValueNode() ? node.asString() : node.toString();
         }
         if (value instanceof Map<?, ?> || value instanceof List<?>) {
             try {
