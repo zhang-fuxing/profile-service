@@ -17,3 +17,6 @@ Thumbs.db
 # 本地覆盖配置（不要提交）
 application-local.yml
 config/local/
+
+# 录制落盘默认目录（含请求体，可能有敏感数据）
+recordings/

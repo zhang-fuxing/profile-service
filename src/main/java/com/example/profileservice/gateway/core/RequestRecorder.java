@@ -35,16 +35,19 @@ public class RequestRecorder {
 
     private final GatewayProperties properties;
 
+    private final RequestArchive archive;
+
     private final Deque<RequestRecord> records = new ArrayDeque<>();
 
     private final AtomicLong sequence = new AtomicLong();
 
-    public RequestRecorder(GatewayProperties properties) {
+    public RequestRecorder(GatewayProperties properties, RequestArchive archive) {
         this.properties = properties;
+        this.archive = archive;
     }
 
     public boolean isEnabled() {
-        return properties.getRecord().isEnabled();
+        return properties.getRecording().isEnabled();
     }
 
     public void record(HttpServletRequest request, HttpServletResponse response, BoundedResponseCapture capture) {
@@ -62,6 +65,7 @@ public class RequestRecorder {
         if (!isTextual(response.getContentType())) {
             responseBody = "[binary " + captureSize(capture) + " bytes]";
         }
+        responseBody = truncate(responseBody, properties.getRecording().effectiveMaxBodyChars());
         RequestRecord record = new RequestRecord(
                 sequence.incrementAndGet(),
                 Instant.now(),
@@ -78,10 +82,11 @@ public class RequestRecorder {
                 response.getContentType() == null ? "" : response.getContentType());
         synchronized (records) {
             records.addFirst(record);
-            while (records.size() > Math.max(1, properties.getRecord().getMaxEntries())) {
+            while (records.size() > Math.max(1, properties.getRecording().getMaxEntries())) {
                 records.removeLast();
             }
         }
+        archive.archive(record);
     }
 
     public List<RequestRecord> list(int limit, String filter) {
@@ -147,7 +152,8 @@ public class RequestRecorder {
     private String requestBody(HttpServletRequest request) {
         Object attribute = request.getAttribute(GatewayAttributes.REQUEST_BODY);
         if (attribute instanceof byte[] bytes) {
-            return truncate(new String(bytes, StandardCharsets.UTF_8), properties.getRecord().getMaxBodyChars());
+            return truncate(new String(bytes, StandardCharsets.UTF_8),
+                    properties.getRecording().effectiveMaxBodyChars());
         }
         return "";
     }
@@ -169,8 +175,10 @@ public class RequestRecorder {
         if (text == null) {
             return "";
         }
-        int limit = Math.max(1, maxChars);
-        return text.length() <= limit ? text : text.substring(0, limit) + "\n...[truncated]";
+        if (maxChars <= 0) {
+            return text;
+        }
+        return text.length() <= maxChars ? text : text.substring(0, maxChars) + "\n...[truncated]";
     }
 
     private long attribute(HttpServletRequest request, String name) {
@@ -205,3 +213,4 @@ public class RequestRecorder {
         }
     }
 }
+

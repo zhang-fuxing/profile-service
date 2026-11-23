@@ -19,7 +19,7 @@
 | 场景剧本 | 按请求头/参数命中不同响应与延迟，模拟上游故障、慢接口、限流 |
 | 运行时开关 | `POST /__gateway/endpoints/{id}/enabled` 即时停用/启用接口，无需改配置或重启 |
 | 故障注入 | 全局错误率、固定延迟，可按请求头 `X-Mock-Fault` / `X-Mock-Delay-Ms` 强制命中或绕过 |
-| 请求录制 | 环形缓冲记录最近请求（敏感头已脱敏），一键生成可回放的 `endpoints` YAML |
+| 请求录制 | 环形缓冲记录最近请求（敏感头已脱敏），可配置完整录制并追加落盘为 JSONL，一键生成回放 YAML |
 | 有状态 CRUD | 接口可挂内存 store，支持 list/get/create/update/delete，响应里用 `${store.*}` 引用 |
 | 代理透传 | 配置 `type: proxy` 把请求转发到上游，回写状态码、Content-Type 与关键响应头 |
 | 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；请求头未传在 JSON 里输出 null |
@@ -64,7 +64,7 @@ profile-service
     │   ├── application.yml
     │   ├── gateway/endpoints/*.yml   # 接口定义（按业务域拆分）
     │   └── sample/profiles-export.csv
-    └── test  # 28 个端到端用例，真实启动 Tomcat
+    └── test  # 29 个端到端用例，真实启动 Tomcat
 ```
 
 ## 示例接口
@@ -128,6 +128,7 @@ curl -X POST 'http://localhost:3000/__gateway/fault?reset=true'
 curl 'http://localhost:3000/__gateway/endpoints'
 curl 'http://localhost:3000/__gateway/openapi.json'
 curl 'http://localhost:3000/__gateway/requests?limit=10'
+curl 'http://localhost:3000/__gateway/recording'
 curl 'http://localhost:3000/__gateway/state'
 ```
 
@@ -156,6 +157,25 @@ endpoints:
       json:
         hello: "${query.name}"
 ```
+
+## 录制落盘
+
+默认只保留最近请求的预览（body 截断到 4000 字符）。需要完整留档时打开两个开关：
+
+```yaml
+gateway:
+  recording:
+    enabled: true
+    max-body-chars: 4000     # 仅在不完整录制时生效
+    full-capture: true       # 请求体/响应体不截断
+    persist-enabled: true    # 每条追加到 JSONL
+    persist-dir: ./recordings
+```
+
+- 开启 `persist-enabled` 后自动按完整模式抓取，无需再设 `full-capture`。
+- 文件按天滚动：`recordings/requests-2026-11-23.jsonl`，一行一条，字段含请求/响应头、完整 body、`replayYaml`。
+- `DELETE /__gateway/requests` 只清内存缓冲，磁盘文件保留；`recordings/` 已加入 `.gitignore`。
+- 写盘在请求线程内完成，请求返回时文件已落盘；大响应/高并发场景请只在对账、联调环境开启。
 
 ## 设计边界
 

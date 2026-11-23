@@ -56,7 +56,7 @@ public class GatewayProperties {
 
     private Fault fault = new Fault();
 
-    private Recording record = new Recording();
+    private Recording recording = new Recording();
 
     public String getAdminPath() {
         String path = adminPath == null || adminPath.isBlank() ? "/__gateway" : adminPath.trim();
@@ -174,12 +174,12 @@ public class GatewayProperties {
         this.fault = fault == null ? new Fault() : fault;
     }
 
-    public Recording getRecord() {
-        return record;
+    public Recording getRecording() {
+        return recording;
     }
 
-    public void setRecord(Recording record) {
-        this.record = record == null ? new Recording() : record;
+    public void setRecording(Recording recording) {
+        this.recording = recording == null ? new Recording() : recording;
     }
 
     /** 故障注入：按概率返回错误，或给所有接口叠加延迟；请求头可临时覆盖。 */
@@ -247,8 +247,17 @@ public class GatewayProperties {
         /** 内存中保留的最大条数。 */
         private int maxEntries = 200;
 
-        /** 请求体/响应体各自保留的最大字符数。 */
+        /** 请求体/响应体各自保留的最大字符数；<=0 表示不截断。 */
         private int maxBodyChars = 4000;
+
+        /** 是否完整录制：忽略 max-body-chars，请求体/响应体不截断（内存占用随响应体大小增长）。 */
+        private boolean fullCapture;
+
+        /** 是否把每条录制以 JSONL 追加落盘；开启后同样不截断响应体。 */
+        private boolean persistEnabled;
+
+        /** 落盘目录，按天滚动为 requests-YYYY-MM-DD.jsonl。 */
+        private String persistDir = "./recordings";
 
         public boolean isEnabled() {
             return enabled;
@@ -272,6 +281,40 @@ public class GatewayProperties {
 
         public void setMaxBodyChars(int maxBodyChars) {
             this.maxBodyChars = maxBodyChars;
+        }
+
+        public boolean isFullCapture() {
+            return fullCapture;
+        }
+
+        public void setFullCapture(boolean fullCapture) {
+            this.fullCapture = fullCapture;
+        }
+
+        public boolean isPersistEnabled() {
+            return persistEnabled;
+        }
+
+        public void setPersistEnabled(boolean persistEnabled) {
+            this.persistEnabled = persistEnabled;
+        }
+
+        public String getPersistDir() {
+            return persistDir;
+        }
+
+        public void setPersistDir(String persistDir) {
+            this.persistDir = persistDir;
+        }
+
+        /** 落盘或开启完整录制时，body 不设上限。 */
+        public boolean capturesEverything() {
+            return fullCapture || persistEnabled;
+        }
+
+        /** 内存与 JSONL 实际生效的 body 字符上限，<=0 表示不截断。 */
+        public int effectiveMaxBodyChars() {
+            return capturesEverything() ? 0 : maxBodyChars;
         }
     }
 

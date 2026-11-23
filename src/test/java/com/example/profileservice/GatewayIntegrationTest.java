@@ -365,6 +365,47 @@ class GatewayIntegrationTest {
         assertTrue(yaml.contains("methods: [GET]"));
     }
 
+    @Test
+    void recordingCanCaptureFullBodyAndPersistToDisk() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Path.of("target/test-recordings");
+        if (java.nio.file.Files.exists(dir)) {
+            try (var files = java.nio.file.Files.list(dir)) {
+                for (java.nio.file.Path file : files.toList()) {
+                    java.nio.file.Files.deleteIfExists(file);
+                }
+            }
+        }
+
+        String marker = "FULL-BODY-" + "x".repeat(6000);
+        HttpResponse<String> echo = exchange("POST", "/test/echo",
+                Map.of("Content-Type", "text/plain"), marker);
+        assertEquals(200, echo.statusCode());
+
+        HttpResponse<String> list = exchange("GET", "/__gateway/requests?q=/test/echo&limit=1",
+                Map.of(), null);
+        JsonNode item = objectMapper.readTree(list.body()).get("items").get(0);
+        long id = item.get("id").asLong();
+        HttpResponse<String> detail = exchange("GET", "/__gateway/requests/" + id, Map.of(), null);
+        JsonNode body = objectMapper.readTree(detail.body());
+        assertEquals(marker, body.get("requestBody").asText());
+        assertEquals(marker, body.get("responseBody").asText());
+
+        HttpResponse<String> recording = exchange("GET", "/__gateway/recording", Map.of(), null);
+        JsonNode config = objectMapper.readTree(recording.body());
+        assertTrue(config.get("fullCapture").asBoolean());
+        assertTrue(config.get("persistEnabled").asBoolean());
+        assertEquals(0, config.get("effectiveMaxBodyChars").asInt());
+
+        StringBuilder archived = new StringBuilder();
+        try (var files = java.nio.file.Files.list(dir)) {
+            for (java.nio.file.Path file : files.toList()) {
+                archived.append(java.nio.file.Files.readString(file));
+            }
+        }
+        assertTrue(archived.toString().contains(marker), "落盘文件应包含完整的 6000 字符请求体");
+        assertTrue(archived.toString().contains("replayYaml"));
+    }
+
     private HttpResponse<String> exchange(String method,
                                           String path,
                                           Map<String, String> headers,
@@ -378,3 +419,6 @@ class GatewayIntegrationTest {
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 }
+
+
+

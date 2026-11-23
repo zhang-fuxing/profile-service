@@ -2,6 +2,7 @@ package com.example.profileservice.gateway.web;
 
 import com.example.profileservice.gateway.config.GatewayProperties;
 import com.example.profileservice.gateway.core.GatewayRegistry;
+import com.example.profileservice.gateway.core.RequestArchive;
 import com.example.profileservice.gateway.core.RequestRecorder;
 import com.example.profileservice.gateway.core.RuntimeControls;
 import com.example.profileservice.gateway.core.StateStore;
@@ -65,6 +66,8 @@ public class GatewayAdminController {
 
     private final RequestRecorder requestRecorder;
 
+    private final RequestArchive requestArchive;
+
     private final StateStore stateStore;
 
     private final String consoleHtml;
@@ -74,12 +77,14 @@ public class GatewayAdminController {
                                   OpenApiBuilder openApiBuilder,
                                   RuntimeControls runtimeControls,
                                   RequestRecorder requestRecorder,
+                                  RequestArchive requestArchive,
                                   StateStore stateStore) {
         this.registry = registry;
         this.properties = properties;
         this.openApiBuilder = openApiBuilder;
         this.runtimeControls = runtimeControls;
         this.requestRecorder = requestRecorder;
+        this.requestArchive = requestArchive;
         this.stateStore = stateStore;
         this.consoleHtml = readConsole();
     }
@@ -192,6 +197,23 @@ public class GatewayAdminController {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("total", requestRecorder.size());
         result.put("items", items);
+        return result;
+    }
+
+    @GetMapping("/recording")
+    public Map<String, Object> recording(
+            @RequestHeader(value = ADMIN_TOKEN_HEADER, required = false) String adminToken) {
+        requireAdmin(adminToken);
+        GatewayProperties.Recording config = properties.getRecording();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("enabled", config.isEnabled());
+        result.put("fullCapture", config.isFullCapture());
+        result.put("persistEnabled", config.isPersistEnabled());
+        result.put("persistDir", requestArchive.directory().toString());
+        result.put("maxBodyChars", config.getMaxBodyChars());
+        result.put("effectiveMaxBodyChars", config.effectiveMaxBodyChars());
+        result.put("memoryEntries", requestRecorder.size());
+        result.put("archivedCount", requestArchive.archivedCount());
         return result;
     }
 
@@ -390,3 +412,4 @@ public class GatewayAdminController {
         return item;
     }
 }
+

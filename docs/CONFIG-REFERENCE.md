@@ -32,7 +32,10 @@
 | `api-info.title/version/description` | string | — | OpenAPI 文档信息 |
 | `recording.enabled` | bool | `true` | 是否录制请求（管理台可查看并生成回放 YAML） |
 | `recording.max-entries` | int | `200` | 内存环形缓冲最大条数 |
-| `recording.max-body-chars` | int | `4000` | 请求体/响应体各保留的最大字符数 |
+| `recording.max-body-chars` | int | `4000` | 内存中请求体/响应体保留的最大字符数；`full-capture` 或落盘开启时不生效 |
+| `recording.full-capture` | bool | `false` | 完整录制：请求体/响应体不截断，内存占用随响应体增长 |
+| `recording.persist-enabled` | bool | `false` | 每条录制追加落盘为 JSONL；开启后自动完整录制 |
+| `recording.persist-dir` | string | `./recordings` | 落盘目录，按天生成 `requests-YYYY-MM-DD.jsonl` |
 | `fault.error-rate` | double | `0` | 启动时的全局错误概率（0–1），运行时可改 |
 | `fault.delay-ms` | long | `0` | 全局固定叠加延迟 |
 | `fault.status` / `code` / `message` | int/string | `503` / `FAULT_INJECTED` / 中文文案 | 注入错误时的响应 |
@@ -52,6 +55,7 @@
 | `/fault` | GET | 是 | 当前故障注入设置 |
 | `/fault?error-rate=&delay-ms=&status=` | POST | 是 | 调整故障注入；`reset=true` 清零 |
 | `/requests?limit=&q=` | GET | 是 | 最近请求列表（`q` 过滤路径/接口 id） |
+| `/recording` | GET | 是 | 录制配置与状态：是否完整录制、落盘目录、已归档条数 |
 | `/requests/{id}` | GET | 是 | 请求详情，含请求/响应与回放 YAML |
 | `/requests` | DELETE | 是 | 清空录制 |
 | `/state` | GET | 是 | 各 store 的条目数与键列表 |
@@ -297,3 +301,4 @@ response:
 5. **文件路径**：`file:` 前缀既可读 classpath 也可读磁盘；配置等同代码，必须评审。
 6. **管理端点**：生产环境配置 `admin-token` 或 `admin-enabled: false`。
 7. **表单与 multipart**：multipart 不解析，表单仅支持 `application/x-www-form-urlencoded`。
+8. **完整录制的代价**：`full-capture`/`persist-enabled` 会缓存完整响应体，文件下载类接口可能占用大量内存；同时落盘内容含真实请求体，目录要按敏感数据管理，`DELETE /requests` 不会删除已落盘文件。

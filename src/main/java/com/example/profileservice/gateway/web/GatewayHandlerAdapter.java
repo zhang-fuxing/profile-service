@@ -49,8 +49,10 @@ public class GatewayHandlerAdapter implements HandlerAdapter {
         BoundedResponseCapture capture = null;
         HttpServletResponse target = response;
         if (recorder.isEnabled()) {
-            capture = new BoundedResponseCapture(response,
-                    Math.max(1024, properties.getRecord().getMaxBodyChars() * 2));
+            int captureLimit = properties.getRecording().capturesEverything()
+                    ? 0
+                    : Math.max(1024, properties.getRecording().getMaxBodyChars() * 2);
+            capture = new BoundedResponseCapture(response, captureLimit);
             target = capture;
         }
         try {
@@ -73,3 +75,4 @@ public class GatewayHandlerAdapter implements HandlerAdapter {
         }
     }
 }
+

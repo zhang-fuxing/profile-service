@@ -10,6 +10,13 @@ gateway:
   strict-content-negotiation: true
   access-log:
     enabled: false
+  recording:
+    enabled: true
+    max-entries: 200
+    max-body-chars: 4000
+    full-capture: true
+    persist-enabled: true
+    persist-dir: target/test-recordings
   api-info:
     title: profile-service test
     version: 1.0.0

@@ -46,6 +46,11 @@ gateway:
     enabled: true
     max-entries: 200
     max-body-chars: 4000
+    # true 时忽略 max-body-chars，请求/响应体完整保留（内存占用随响应体增长）
+    full-capture: false
+    # true 时每条录制追加到 persist-dir 下的 requests-YYYY-MM-DD.jsonl，并自动完整保留 body
+    persist-enabled: false
+    persist-dir: ./recordings
 
   # 全局故障注入，默认关闭；也可在管理台 /__gateway/fault 运行时调整
   fault:

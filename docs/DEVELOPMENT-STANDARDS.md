@@ -184,6 +184,7 @@ public class CsvRenderer implements BodyRenderer {
 13. 有状态 CRUD（create 自增 ID、get/update/delete、404）
 14. 代理透传（转发请求头/查询串、回写状态码）
 15. 请求录制（可查到记录并生成 YAML）
+16. 完整录制与落盘（body 不截断、JSONL 文件包含完整内容）
 
 ### 8.2 约定
 
@@ -201,13 +202,13 @@ mvn -Dtest=GatewayIntegrationTest test
 
 ## 9. 安全规范
 
-1. **管理端点**：生产必须配置 `admin-token`（`/endpoints`、`/reload`、`/openapi.json`、`/fault`、`/requests`、`/state` 均校验），或 `admin-enabled: false`；令牌通过环境变量注入，不写进 Git。录制内容可能含请求体，务必按敏感级别保护。
+1. **管理端点**：生产必须配置 `admin-token`（`/endpoints`、`/reload`、`/openapi.json`、`/fault`、`/requests`、`/recording`、`/state` 均校验），或 `admin-enabled: false`；令牌通过环境变量注入，不写进 Git。录制内容可能含完整请求体，`recording.persist-dir` 必须放在受控目录并设置文件权限。
 2. **文件响应**：`file.path` 属于受信配置；禁止把外部可控参数直接拼进路径而不加白名单（路径穿越风险）。需要动态目录时使用枚举/白名单校验。
 3. **请求体**：保持 `max-body-bytes` 限制；大文件上传不在能力范围，走专门的文件服务。
 4. **敏感信息**：响应中不要回显 Token、密码；参数标 `sensitive: true`。
 5. **跨域**：默认放开仅限开发；生产收敛 `allowed-origins`，不要同时 `*` + `allow-credentials: true`。
 6. **错误信息**：不要返回堆栈、类名、内部路径；`INTERNAL_ERROR` 只给 traceId。
-7. **依赖升级**：Spring Boot / Jackson 大版本升级需回归 28 条端到端用例，并检查 Jackson 3 API 变化。
+7. **依赖升级**：Spring Boot / Jackson 大版本升级需回归 29 条端到端用例，并检查 Jackson 3 API 变化。
 
 ## 10. 可观测性
 
@@ -266,4 +267,6 @@ test(gateway): cover 406 when accept unsupported
 7. 管理端点无权限体系，只有单一令牌；不要暴露到公网。
 8. store 与请求录制都只在内存：重启丢数据，多实例之间不共享；需要持久化应接 Redis/DB。
 9. 代理透传不做重试、熔断、连接池调优，只适合联调/桩服务；生产反向代理请用网关。
-10. 录制缓冲达到 `max-entries` 后丢最旧记录；请求体/响应体只保留前 `max-body-chars` 个字符。
+10. 录制缓冲达到 `max-entries` 后丢最旧记录；默认请求体/响应体只保留前 `max-body-chars` 个字符，`full-capture` 或 `persist-enabled` 才完整保留。
+11. 落盘是同步写：`persist-enabled` 会给每个请求增加一次文件追加开销，未做异步队列/批量刷盘；大流量场景请勿开启。
+12. 落盘按天滚动，不做清理/压缩；`DELETE /__gateway/requests` 只清内存，磁盘文件需自行轮转或删除。

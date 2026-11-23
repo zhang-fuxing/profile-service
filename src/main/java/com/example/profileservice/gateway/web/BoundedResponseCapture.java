@@ -13,8 +13,8 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 边写边抓取的响应包装：内容照常写给客户端，同时把前 N 字节留在内存里用于请求录制。
- * 不缓存完整响应，下载大文件也不会占用内存。
+ * 边写边抓取的响应包装：内容照常写给客户端，同时把响应体留在内存里用于请求录制。
+ * {@code maxBytes <= 0} 表示不设上限（完整录制/落盘模式）；否则只保留前 N 字节。
  */
 public class BoundedResponseCapture extends HttpServletResponseWrapper {
 
@@ -30,7 +30,7 @@ public class BoundedResponseCapture extends HttpServletResponseWrapper {
 
     public BoundedResponseCapture(HttpServletResponse response, int maxBytes) {
         super(response);
-        this.maxBytes = Math.max(1, maxBytes);
+        this.maxBytes = maxBytes;
     }
 
     @Override
@@ -94,10 +94,10 @@ public class BoundedResponseCapture extends HttpServletResponseWrapper {
 
     private void capture(byte[] bytes, int offset, int length) {
         totalBytes += length;
-        int remaining = maxBytes - captured.size();
-        if (remaining <= 0) {
+        if (maxBytes > 0 && captured.size() >= maxBytes) {
             return;
         }
+        int remaining = maxBytes > 0 ? maxBytes - captured.size() : length;
         captured.write(bytes, offset, Math.min(length, remaining));
     }
 }

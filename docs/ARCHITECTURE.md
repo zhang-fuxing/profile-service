@@ -19,7 +19,7 @@
 ├────────────────────────────────────────────────────────────┤
 │ core        RouteMatcher / ScenarioSelector / Executor      │
 │             GatewayRegistry（路由快照 + 热加载）              │
-│             RuntimeControls / RequestRecorder / StateStore   │
+│             RuntimeControls / RequestRecorder / RequestArchive / StateStore │
 ├────────────────────────────────────────────────────────────┤
 │ request     RequestContext / ParamResolver / Placeholder    │
 ├────────────────────────────────────────────────────────────┤
@@ -55,7 +55,8 @@ Tomcat
               5. 写状态码、响应头、Content-Type
               6. BodyRenderer 输出响应体（proxy 类型在此发起上游调用）
               7. flush
-          → 录制：ResponseCapture 包裹响应，finally 交给 RequestRecorder
+          → 录制：ResponseCapture 包裹响应，finally 交给 RequestRecorder；
+             persist-enabled 时由 RequestArchive 同步追加 JSONL
 ```
 
 关键点：参数校验失败、文件不存在、占位符缺失等异常都在 **Adapter 内**被 `GatewayErrorWriter` 输出为统一 `ApiError`。原因见第 5 节。
@@ -157,7 +158,8 @@ void render(def, context, response);
 - `ConfigValidator` 在启动期单线程执行；reload 加锁串行。
 - 渲染器无状态，唯一可变字段是占位符的 `seq`（`AtomicLong`）。
 - `RuntimeControls`：开关是 `ConcurrentHashMap`，故障设置用 `volatile` 整体替换；调整无需加锁。
-- `RequestRecorder`：`ArrayDeque` 加锁保护，写满丢最旧；`BoundedResponseCapture` 只保留前 N 字符，避免大响应占内存。
+- `RequestRecorder`：`ArrayDeque` 加锁保护，写满丢最旧；`BoundedResponseCapture` 默认只保留前 N 字符，`full-capture`/落盘开启时不设上限。
+- `RequestArchive`：写盘串行化（单锁），按天滚动 JSONL；写失败只 WARN，不影响响应；同步写在请求线程内，保证返回时已落盘。
 - `StateStore`：每个 store 一个 `ConcurrentHashMap` + `AtomicLong`，跨请求可见；只保证单条操作原子，不支持事务。
 
 ## 11. 后续扩展路线
@@ -168,4 +170,4 @@ void render(def, context, response);
 4. **配置来源外置**：Nacos/Apollo/数据库，替换 `EndpointConfigLoader` 即可。
 5. **OpenAPI 导入**：把现有 OpenAPI 转成内部模型，降低接入成本。
 6. **多环境配置**：`application-dev/test/prod.yml` 覆盖 `endpoint-files`，敏感接口默认关闭管理端点。
-7. **录制落盘**：把回放 YAML 直接写入 `file:./config` 目录，形成“录制即新增接口”的闭环。
+7. ~~**录制落盘**~~（已实现：`recording.persist-enabled` 追加 JSONL，含 `replayYaml`）

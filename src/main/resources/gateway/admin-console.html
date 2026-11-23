@@ -307,9 +307,10 @@
     <h2>请求记录</h2>
     <input id="req-search" type="search" placeholder="按路径或接口 id 过滤…">
     <button id="req-refresh">刷新记录</button>
-    <button id="req-clear">清空记录</button>
+    <button id="req-clear" title="只清空内存缓冲，不删除已落盘文件">清空记录</button>
     <button id="req-copy" hidden>复制 YAML</button>
     <span id="req-count" class="hint"></span>
+    <span id="req-config" class="hint"></span>
   </div>
   <table>
     <thead>
@@ -366,6 +367,7 @@
     reqClear: document.getElementById('req-clear'),
     reqCopy: document.getElementById('req-copy'),
     reqCount: document.getElementById('req-count'),
+    reqConfig: document.getElementById('req-config'),
     reqDetail: document.getElementById('req-detail')
   };
 
@@ -615,6 +617,7 @@
       state.requests = data.items || [];
       els.reqCount.textContent = '共 ' + data.total + ' 条，显示 ' + state.requests.length + ' 条';
       renderRequests();
+      loadRecordingInfo();
     } catch (err) {
       showError(err);
     }
@@ -654,6 +657,21 @@
       els.reqCopy.hidden = false;
     } catch (err) {
       showError(err);
+    }
+  }
+
+  async function loadRecordingInfo() {
+    try {
+      var d = await api('/recording');
+      var capture = d.fullCapture
+        ? '完整录制'
+        : (d.effectiveMaxBodyChars > 0 ? 'body 截断 ' + d.effectiveMaxBodyChars + ' 字符' : '完整录制');
+      var persist = d.persistEnabled
+        ? '落盘 ' + d.persistDir + '（已写 ' + d.archivedCount + ' 条）'
+        : '不落盘';
+      els.reqConfig.textContent = capture + ' · ' + persist;
+    } catch (err) {
+      els.reqConfig.textContent = '';
     }
   }
 
