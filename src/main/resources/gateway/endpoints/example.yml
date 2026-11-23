@@ -1,0 +1,513 @@
+# =============================================================================
+# profile-service 示例配置模板
+#
+# 一个文件即可演示框架的全部能力；复制本文件按业务域拆分即可。
+# 约定：
+#   - id 全局唯一，写入日志、管理台与 OpenAPI operationId
+#   - path 以 / 开头，支持 {var}、*、**；同一路径按方法区分
+#   - 配置写错会在启动期 fail-fast，先看控制台报错再启动
+#   - 管理台：http://localhost:3000/__gateway/ui
+# =============================================================================
+version: "1.0"
+
+endpoints:
+  # ---------------------------------------------------------------------------
+  # 1. 查询：路径变量、查询参数默认值、必填请求头、响应头模板
+  # ---------------------------------------------------------------------------
+  - id: get-profile
+    path: /api/v1/profiles/{profileId}
+    methods: [GET]
+    description: 查询用户画像，演示路径变量、查询参数、请求头校验与响应头模板
+    tags: [profile, query]
+    produces: [application/json]
+    request:
+      params:
+        - name: profileId
+          in: PATH
+          required: true
+          type: LONG
+          pattern: "^[0-9]{1,12}$"
+          description: 用户 ID
+          example: "1001"
+        - name: fields
+          in: QUERY
+          type: STRING
+          default-value: basic
+          description: 返回字段集合，basic/all
+        - name: X-Tenant-Id
+          in: HEADER
+          required: true
+          pattern: "^[A-Za-z0-9_-]{2,32}$"
+          status: 401
+          message: 缺少或非法的租户标识
+        - name: X-Trace-Id
+          in: HEADER
+          description: 调用方链路 ID，可选
+    response:
+      status: 200
+      type: json
+      headers:
+        X-Endpoint: get-profile
+        X-Tenant-Echo: "${header.X-Tenant-Id}"
+        X-Generated-At: "${now:yyyy-MM-dd HH:mm:ss}"
+        Cache-Control: "no-store"
+      json:
+        code: 0
+        message: ok
+        data:
+          profileId: "${params.profileId}"
+          tenantId: "${header.X-Tenant-Id}"
+          fields: "${query.fields}"
+          name: 张三
+          tags: [vip, active]
+          source: "${endpoint.id}"
+          traceId: "${traceId}"
+          generatedAt: "${now}"
+
+  # ---------------------------------------------------------------------------
+  # 2. 创建：JSON 请求体字段引用、类型/长度/范围校验、201 + Location
+  # ---------------------------------------------------------------------------
+  - id: create-profile
+    path: /api/v1/profiles
+    methods: [POST]
+    description: 创建用户画像，演示 JSON 请求体字段引用与参数校验
+    tags: [profile, create]
+    consumes: [application/json]
+    produces: [application/json]
+    request:
+      body-required: true
+      params:
+        - name: X-Tenant-Id
+          in: HEADER
+          required: true
+          status: 401
+          message: 缺少租户标识
+        - name: name
+          in: JSON
+          required: true
+          min-length: 2
+          max-length: 32
+          description: 用户姓名
+        - name: age
+          in: JSON
+          type: INT
+          min: 0
+          max: 150
+        - name: tags
+          in: JSON
+          type: JSON
+          description: 标签数组，原样透传
+    response:
+      status: 201
+      type: json
+      headers:
+        Location: "/api/v1/profiles/${random:8}"
+        X-Endpoint: create-profile
+      json:
+        code: 0
+        message: created
+        data:
+          id: "${random:8}"
+          name: "${json.name}"
+          age: "${json.age}"
+          tags: "${json.tags}"
+          tenantId: "${header.X-Tenant-Id}"
+          createdAt: "${now}"
+
+  # ---------------------------------------------------------------------------
+  # 3. 删除：204 空响应
+  # ---------------------------------------------------------------------------
+  - id: delete-profile
+    path: /api/v1/profiles/{profileId}
+    methods: [DELETE]
+    description: 删除用户画像，返回 204
+    tags: [profile, delete]
+    request:
+      params:
+        - name: profileId
+          in: PATH
+          required: true
+          description: 用户 ID
+    response:
+      status: 204
+      type: empty
+
+  # ---------------------------------------------------------------------------
+  # 4. 内容协商：同一路径按 Accept 返回 JSON 或 XML，XML 数组节点名可配
+  # ---------------------------------------------------------------------------
+  - id: get-report
+    path: /api/v1/reports/{reportId}
+    methods: [GET]
+    description: 按 Accept 返回 JSON 或 XML，演示 variants、XML 数组子元素命名
+    tags: [report]
+    produces: [application/json, application/xml]
+    request:
+      params:
+        - name: reportId
+          in: PATH
+          required: true
+          description: 报表 ID
+    response:
+      status: 200
+      headers:
+        X-Report-Source: gateway
+      variants:
+        application/json:
+          type: json
+          json:
+            response:
+              code: 0
+              reportId: "${path.reportId}"
+              format: json
+              generatedAt: "${now:yyyy-MM-dd HH:mm:ss}"
+              metrics:
+                - name: pv
+                  value: 1200
+                - name: uv
+                  value: 340
+        application/xml:
+          type: xml
+          xml-item-name: metric
+          xml:
+            response:
+              code: 0
+              reportId: "${path.reportId}"
+              format: xml
+              generatedAt: "${now:yyyy-MM-dd HH:mm:ss}"
+              metrics:
+                - name: pv
+                  value: 1200
+                - name: uv
+                  value: 340
+
+  # ---------------------------------------------------------------------------
+  # 5. 文件下载：classpath 文件流、模板渲染、文件名占位符、编码可配
+  # ---------------------------------------------------------------------------
+  - id: export-profiles
+    path: /api/v1/profiles/export
+    methods: [GET]
+    description: 下载 CSV，文件名含日期，内容按模板渲染（UTF-8 可改为 GBK 等）
+    tags: [profile, export]
+    produces: [text/csv]
+    request:
+      params:
+        - name: keyword
+          in: QUERY
+          default-value: all
+          description: 过滤关键字
+    response:
+      status: 200
+      type: file
+      file:
+        path: classpath:sample/profiles-export.csv
+        filename: profiles-${now:yyyyMMdd}.csv
+        content-type: text/csv
+        attachment: true
+        render-template: true
+        encoding: UTF-8
+
+  # ---------------------------------------------------------------------------
+  # 6. 场景剧本：按请求头返回 500、按查询参数模拟慢响应
+  # ---------------------------------------------------------------------------
+  - id: unstable-profile
+    path: /api/v1/unstable/{id}
+    methods: [GET]
+    description: 场景剧本：X-Scenario=error 返回 500，带 delay 参数模拟慢响应
+    tags: [mock, scenario]
+    produces: [application/json]
+    delay-ms: 100
+    request:
+      params:
+        - name: id
+          in: PATH
+          required: true
+          description: 任意 ID
+    response:
+      status: 200
+      type: json
+      json:
+        code: 0
+        id: "${path.id}"
+        message: ok
+    scenarios:
+      - name: upstream-500
+        description: 请求头 X-Scenario=error 时模拟上游故障
+        when:
+          - source: header
+            key: X-Scenario
+            value: error
+        delay-ms: 300
+        response:
+          status: 500
+          type: json
+          json:
+            code: 500
+            message: upstream unavailable
+            id: "${path.id}"
+      - name: slow-response
+        description: 带 delay 查询参数时模拟慢响应，仅改延迟复用默认响应
+        when:
+          - source: query
+            key: delay
+            exists: true
+        delay-ms: 1200
+
+  # ---------------------------------------------------------------------------
+  # 7. 文本与内置占位符
+  # ---------------------------------------------------------------------------
+  - id: ping
+    path: /api/v1/ping
+    methods: [GET]
+    description: 文本响应，演示 traceId/now/uuid/seq 占位符
+    tags: [debug, text]
+    produces: [text/plain]
+    response:
+      type: text
+      body: "pong trace=${traceId} at ${now:yyyy-MM-dd HH:mm:ss} nonce=${uuid} seq=${seq}"
+
+  - id: headers-echo
+    path: /api/v1/headers
+    methods: [GET]
+    description: 按名引用请求头；未传的请求头在 JSON 中输出 null
+    tags: [debug, header]
+    produces: [application/json]
+    response:
+      type: json
+      json:
+        tenantId: "${header.X-Tenant-Id}"
+        client: "${header.X-Client}"
+        requestId: "${header.X-Request-Id}"
+        clientOrDefault: "${header.X-Client:-unknown}"
+
+  - id: echo-body
+    path: /api/v1/echo
+    methods: [POST, PUT]
+    description: 原样回显请求体，Content-Type 沿用请求
+    tags: [debug, echo]
+    request:
+      body-required: true
+    response:
+      type: echo
+
+  - id: docs-redirect
+    path: /api/v1/docs/redirect
+    methods: [GET]
+    description: 302 重定向，Location 带链路 ID
+    tags: [debug, redirect]
+    response:
+      status: 302
+      type: redirect
+      location: "https://example.com/docs?trace=${traceId}"
+
+  # ---------------------------------------------------------------------------
+  # 8. 表单登录：FORM 入参、敏感字段、Set-Cookie
+  # ---------------------------------------------------------------------------
+  - id: login
+    path: /api/v1/login
+    methods: [POST]
+    description: 表单登录，演示 FORM 入参、敏感字段与响应 Cookie
+    tags: [auth, form]
+    consumes: [application/x-www-form-urlencoded]
+    produces: [application/json]
+    request:
+      body-required: true
+      params:
+        - name: username
+          in: FORM
+          required: true
+          min-length: 3
+          max-length: 32
+        - name: password
+          in: FORM
+          required: true
+          sensitive: true
+          min-length: 6
+    response:
+      type: json
+      headers:
+        Set-Cookie: "session=${uuid}; Path=/; HttpOnly"
+      json:
+        code: 0
+        message: login ok
+        data:
+          username: "${form.username}"
+          displayName: "${form.username}"
+          loginAt: "${now:yyyy-MM-dd HH:mm:ss}"
+
+  # ---------------------------------------------------------------------------
+  # 9. 假数据：姓名、手机号、身份证、相对日期
+  # ---------------------------------------------------------------------------
+  - id: demo-fake
+    path: /api/v1/demo/fake
+    methods: [GET]
+    description: 生成姓名、手机号、身份证与相对日期
+    tags: [demo, fake]
+    produces: [application/json]
+    response:
+      type: json
+      json:
+        name: "${fake:name}"
+        phone: "${fake:phone}"
+        idCard: "${fake:id-card}"
+        birthday: "${fake:date:-30}"
+        nextWeek: "${fake:date:+7:yyyyMMdd}"
+
+  # ---------------------------------------------------------------------------
+  # 10. 多值查询参数：第一个值 / 指定下标 / 全部值
+  # ---------------------------------------------------------------------------
+  - id: demo-query-multi
+    path: /api/v1/demo/query
+    methods: [GET]
+    description: 同名查询参数的多值访问，如 ?tag=a&tag=b&tag=c
+    tags: [demo, query]
+    produces: [application/json]
+    response:
+      type: json
+      json:
+        first: "${query.tag}"
+        second: "${query.tag[1]}"
+        all: "${query.tag[*]}"
+
+  # ---------------------------------------------------------------------------
+  # 11. multipart 上传：字段 + 文件元信息
+  # ---------------------------------------------------------------------------
+  - id: demo-upload
+    path: /api/v1/demo/upload
+    methods: [POST]
+    consumes: [multipart/form-data]
+    produces: [application/json]
+    description: 解析 multipart 字段与文件，返回文件名/大小/类型/内容预览
+    tags: [demo, upload]
+    request:
+      body-required: true
+      params:
+        - name: title
+          in: FORM
+          required: true
+    response:
+      type: json
+      json:
+        title: "${form.title}"
+        filename: "${file.avatar.filename}"
+        size: "${file.avatar.size}"
+        contentType: "${file.avatar.content-type}"
+        preview: "${file.avatar.text}"
+
+  # ---------------------------------------------------------------------------
+  # 12. 有状态 CRUD：内存 Map，重启即清空；DELETE /__gateway/state 可重置
+  # ---------------------------------------------------------------------------
+  - id: todo-create
+    path: /api/v1/todos
+    methods: [POST]
+    consumes: [application/json]
+    produces: [application/json]
+    description: 新增待办，未带 id 时自动分配自增 ID
+    tags: [store]
+    request:
+      body-required: true
+    response:
+      status: 201
+      type: json
+      store:
+        name: todos
+        operation: create
+        id-field: id
+      json:
+        code: 0
+        item: "${store.item}"
+        total: "${store.count}"
+
+  - id: todo-list
+    path: /api/v1/todos
+    methods: [GET]
+    produces: [application/json]
+    description: 列出全部待办
+    tags: [store]
+    response:
+      type: json
+      store:
+        name: todos
+        operation: list
+      json:
+        code: 0
+        total: "${store.count}"
+        items: "${store.items}"
+
+  - id: todo-get
+    path: /api/v1/todos/{todoId}
+    methods: [GET]
+    produces: [application/json]
+    description: 按 ID 查询待办，不存在返回 404
+    tags: [store]
+    request:
+      params:
+        - name: todoId
+          in: PATH
+          required: true
+    response:
+      type: json
+      store:
+        name: todos
+        operation: get
+        key: todoId
+      json:
+        code: 0
+        item: "${store.item}"
+
+  - id: todo-update
+    path: /api/v1/todos/{todoId}
+    methods: [PUT]
+    consumes: [application/json]
+    produces: [application/json]
+    description: 覆盖更新待办
+    tags: [store]
+    request:
+      body-required: true
+      params:
+        - name: todoId
+          in: PATH
+          required: true
+    response:
+      type: json
+      store:
+        name: todos
+        operation: update
+        key: todoId
+      json:
+        code: 0
+        item: "${store.item}"
+
+  - id: todo-delete
+    path: /api/v1/todos/{todoId}
+    methods: [DELETE]
+    description: 删除待办
+    tags: [store]
+    request:
+      params:
+        - name: todoId
+          in: PATH
+          required: true
+    response:
+      status: 204
+      type: empty
+      store:
+        name: todos
+        operation: delete
+        key: todoId
+
+  # ---------------------------------------------------------------------------
+  # 13. 代理透传：base-url 可由请求头指定，转发 X-Request-Id
+  #     curl -H 'X-Upstream: http://127.0.0.1:3000' .../api/v1/proxy/ping
+  # ---------------------------------------------------------------------------
+  - id: proxy-ping
+    path: /api/v1/proxy/ping
+    methods: [GET, POST]
+    description: 透传到上游，转发 X-Request-Id；base-url 来自 X-Upstream
+    tags: [proxy]
+    response:
+      type: proxy
+      proxy:
+        base-url: "${header.X-Upstream}"
+        path: /api/v1/ping
+        timeout-ms: 2000
+        forward-headers: [X-Request-Id]

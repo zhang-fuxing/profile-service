@@ -48,7 +48,7 @@
 
 ## 4. 配置规范
 
-1. **按业务域拆分文件**：`01-profile-query.yml`、`02-profile-create.yml`……一位业务域一个文件；文件名前缀决定加载顺序。
+1. **默认仓库只保留一个完整模板 `endpoints/example.yml`**，覆盖全部能力，便于新项目直接复制；正式项目再按业务域拆分（`01-profile.yml`、`02-report.yml`……前缀决定加载顺序）。
 2. **一个文件只放同一 tag 的接口**，避免多人同时改一个文件产生冲突。
 3. **每个接口必须写 `description`**，复杂参数写 `description`/`example`，这些会进入 OpenAPI 与管理端。
 4. **路径不要与管理前缀冲突**（`/__gateway`），启动期会校验。

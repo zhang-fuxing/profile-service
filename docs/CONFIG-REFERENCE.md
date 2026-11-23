@@ -3,7 +3,7 @@
 配置分两层：
 
 1. `application.yml` 中的 `gateway.*`：全局行为（管理端点、校验开关、跨域、访问日志等）。
-2. `gateway.endpoint-files` 指向的接口文件：一个文件一个业务域，结构为 `endpoints: [...]`。
+2. `gateway.endpoint-files` 指向的接口文件：默认只有一个完整模板 `example.yml`，结构为 `endpoints: [...]`；正式项目可按业务域拆分多个文件。
 
 所有键均为 **kebab-case**；枚举大小写不敏感；**未知字段会直接报错**（拼写错误不会被忽略）。
 

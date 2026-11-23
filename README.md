@@ -65,7 +65,7 @@ profile-service
     │       └── support     # 异常、错误体、配置校验、回放配置生成
     ├── main/resources
     │   ├── application.yml
-    │   ├── gateway/endpoints/*.yml   # 接口定义（按业务域拆分）
+    │   ├── gateway/endpoints/example.yml  # 完整示例模板（20 个接口，覆盖全部能力）
     │   └── sample/profiles-export.csv
     └── test  # 34 个端到端用例，真实启动 Tomcat
 ```
