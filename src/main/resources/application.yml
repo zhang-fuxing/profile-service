@@ -76,4 +76,4 @@ logging:
     correlation: "[%X{traceId:-}]"
   level:
     root: INFO
-    com.example.profileservice: INFO
+    com.zhangfuxing.profileservice: INFO

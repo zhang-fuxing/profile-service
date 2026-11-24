@@ -24,4 +24,4 @@ gateway:
 
 logging:
   level:
-    com.example.profileservice: WARN
+    com.zhangfuxing.profileservice: WARN

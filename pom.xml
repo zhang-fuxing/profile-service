@@ -11,7 +11,7 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.example</groupId>
+    <groupId>com.zhangfuxing</groupId>
     <artifactId>profile-service</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <name>profile-service</name>

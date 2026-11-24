@@ -53,7 +53,7 @@ profile-service
 │   ├── CONFIG-REFERENCE.md       # 配置字段完整参考
 │   └── DEVELOPMENT-STANDARDS.md  # 开发规范（接手必读）
 └── src
-    ├── main/java/com/example/profileservice
+    ├── main/java/com/zhangfuxing/profileservice
     │   ├── ProfileServiceApplication.java
     │   └── gateway
     │       ├── config      # 配置模型、YAML 加载、CORS
