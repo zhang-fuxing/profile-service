@@ -277,6 +277,7 @@ response:
 | `file.<name>.<field>` | `${file.avatar.filename}` | multipart 文件：`filename`/`content-type`/`size`/`base64`/`text` |
 | `store.item` / `store.items` / `store.count` | `${store.items}` | 当前 store 操作结果：单条/全部/数量 |
 | `store.item.<field>` | `${store.item.title}` | 单条记录字段 |
+| `spel:<expr>` | `${spel: #params['age'] >= 18 ? 'adult' : 'minor'}` | 执行 SpEL 表达式，可做条件、算术、字符串方法与类型引用 |
 | `:-` 默认值 | `${json.nickname:-匿名}` | 解析不到时使用默认值 |
 
 规则：
@@ -286,6 +287,12 @@ response:
 - 请求头（`header.<name>`，以及声明为 `in: HEADER` 的可选入参）未传时输出 null，不报占位符错误：结构化 JSON 里是 `null` 值，XML 里是空元素，文本/响应头/文件模板里是字符串 `null`。需要别的值时用 `${header.X-Token:-默认值}`，兜底优先于 null。
 - `random`/`uuid`/`seq`/`fake:*` 每次出现独立求值；需要多处一致时先落字段，或使用请求级常量（`traceId`）。
 - `fake:date:±n` 中的 `:-` 是负号，不会被当成默认值分隔符。
+- `${spel: ...}` 提供以下变量：`#params`（已解析入参，保留类型）、`#query`/`#queryValues`、`#path`、`#header`/`#headers`、`#cookie`/`#cookies`、`#form`、`#json`（Map/List）、`#body`、`#store`、`#traceId`、`#uuid`、`#timestamp`、`#now`、`#today`、`#request`、`#endpoint`。
+- `#query`、`#path`、`#header`、`#cookie`、`#form` 会合并已声明参数的生效值，因此包含默认值与类型转换；`#queryValues` 保留同名查询参数的全部原始值。
+- SpEL 表达式内不能出现 `}`（会提前结束占位符）；需要列表/Map 字面量时改用 `#json` 或提前声明参数。表达式中的 `}` 字符串同样不支持。
+- SpEL 使用标准求值上下文，可调用方法、引用类型，能力等同脚本；仅用于内部可信配置，不要加载外部人员可修改的 YAML。
+
+完整的 SpEL 变量、运算符、类型保留、错误处理、新增变量/函数的开发步骤见 [SPEL.md](SPEL.md)。
 
 ## 4. 启动期校验清单
 
@@ -299,7 +306,7 @@ response:
 - 场景必须有 `when`
 - `store` 必须有 `name` 与合法 `operation`；`proxy` 必须有 `base-url`
 - `file.encoding` 必须是 JVM 支持的字符集
-- 占位符：括号配对、命名空间合法、未声明参数名报错；`fake:` 只接受 name/phone/id-card/date
+- 占位符：括号配对、命名空间合法、未声明参数名报错；`fake:` 只接受 name/phone/id-card/date；`spel:` 表达式可解析
 - 条件至少有一个判定字段
 
 任何一条失败：`fail-fast=true` 阻止启动；`false` 打印 ERROR 后继续。
@@ -314,3 +321,4 @@ response:
 6. **管理端点**：生产环境配置 `admin-token` 或 `admin-enabled: false`。
 7. **multipart**：字段和文件会读入内存，受 `max-body-bytes` 限制；同名文件只保留第一个，原始报文不会整体记录，录制里只写字段名和文件元信息。
 8. **完整录制的代价**：`full-capture`/`persist-enabled` 会缓存完整响应体，文件下载类接口可能占用大量内存；同时落盘内容含真实请求体，目录要按敏感数据管理，`DELETE /requests` 不会删除已落盘文件。
+9. **SpEL 是脚本能力**：标准求值上下文可调用方法、引用类型。只在内部临时测试环境使用，配置来源必须可信；表达式里也不要写 `}`。

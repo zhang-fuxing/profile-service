@@ -10,6 +10,7 @@ import com.zhangfuxing.profileservice.gateway.model.ResponseDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ScenarioDefinition;
 import com.zhangfuxing.profileservice.gateway.model.StoreDefinition;
 import org.springframework.http.MediaType;
+import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.Charset;
@@ -48,6 +49,8 @@ public class ConfigValidator {
             Set.of("header", "query", "path", "cookie", "form", "json", "body");
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]*)}");
+
+    private static final SpelExpressionParser SPEL_PARSER = new SpelExpressionParser();
 
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{([^/}:]+)(?::[^/}]+)?}");
 
@@ -439,6 +442,20 @@ public class ConfigValidator {
         }
         if (expr.isEmpty()) {
             errors.add(where + ": 占位符表达式为空");
+            return;
+        }
+        if (expr.startsWith(PlaceholderSyntax.SPEL)) {
+            String spel = expr.substring(PlaceholderSyntax.SPEL.length()).trim();
+            if (spel.isEmpty()) {
+                errors.add(where + ": SpEL 表达式为空");
+                return;
+            }
+            try {
+                SPEL_PARSER.parseExpression(spel);
+            } catch (Exception ex) {
+                errors.add(where + ": SpEL 表达式无法解析 " + spel + "，原因: "
+                        + ex.getMessage());
+            }
             return;
         }
         if (expr.startsWith(PlaceholderSyntax.FAKE)) {

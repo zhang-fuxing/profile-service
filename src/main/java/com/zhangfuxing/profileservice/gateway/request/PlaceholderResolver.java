@@ -67,15 +67,20 @@ public class PlaceholderResolver {
 
     private final ObjectMapper objectMapper;
 
+    private final SpelEvaluator spelEvaluator;
+
     private final AtomicLong sequence = new AtomicLong();
 
     private final Map<String, Function<GatewayRequestContext, Object>> exactResolvers = new LinkedHashMap<>();
 
     private final List<PrefixResolver> prefixResolvers = new ArrayList<>();
 
-    public PlaceholderResolver(GatewayProperties properties, ObjectMapper objectMapper) {
+    public PlaceholderResolver(GatewayProperties properties,
+                               ObjectMapper objectMapper,
+                               SpelEvaluator spelEvaluator) {
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.spelEvaluator = spelEvaluator;
         registerResolvers();
     }
 
@@ -188,6 +193,7 @@ public class PlaceholderResolver {
         prefix(PlaceholderSyntax.NOW_PATTERN, this::nowFormatted);
         prefix(PlaceholderSyntax.RANDOM_INT, this::randomInt);
         prefix(PlaceholderSyntax.RANDOM, this::randomDigits);
+        prefix(PlaceholderSyntax.SPEL, spelEvaluator::evaluate);
 
         // 最长前缀优先：random-int: 必须先于 random: 命中，未来新增包含关系的前缀也不会互相遮挡。
         prefixResolvers.sort(Comparator.comparingInt((PrefixResolver resolver) ->

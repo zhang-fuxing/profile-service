@@ -22,7 +22,7 @@
 | 请求录制 | 环形缓冲记录最近请求（敏感头已脱敏），可配置完整录制并追加落盘为 JSONL，一键生成回放 YAML |
 | 有状态 CRUD | 接口可挂内存 store，支持 list/get/create/update/delete，响应里用 `${store.*}` 引用 |
 | 代理透传 | 配置 `type: proxy` 把请求转发到上游，回写状态码、Content-Type 与关键响应头 |
-| 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；请求头未传在 JSON 里输出 null |
+| 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；支持 `${spel: ...}` 做条件与运算；请求头未传在 JSON 里输出 null |
 | 假数据 | `${fake:name}` `${fake:phone}` `${fake:id-card}` `${fake:date:-7}`，生成姓名、手机号、18 位身份证与相对日期 |
 | multipart 上传 | 解析字段与文件，字段进 `form.*`，文件用 `${file.<name>.filename|size|content-type|base64|text}` |
 | 多值查询参数 | 同名 `?tag=a&tag=b` 支持 `${query.tag[1]}` 与 `${query.tag[*]}`，原 `${query.tag}` 仍取第一个 |
@@ -51,6 +51,7 @@ profile-service
 ├── docs
 │   ├── ARCHITECTURE.md           # 整体框架与请求流程
 │   ├── CONFIG-REFERENCE.md       # 配置字段完整参考
+│   ├── SPEL.md                   # SpEL 表达式用法、语法与扩展
 │   └── DEVELOPMENT-STANDARDS.md  # 开发规范（接手必读）
 └── src
     ├── main/java/com/zhangfuxing/profileservice
@@ -201,4 +202,5 @@ gateway:
 
 - [整体架构](docs/ARCHITECTURE.md)
 - [配置参考](docs/CONFIG-REFERENCE.md)
+- [SpEL 表达式](docs/SPEL.md)
 - [开发规范](docs/DEVELOPMENT-STANDARDS.md)

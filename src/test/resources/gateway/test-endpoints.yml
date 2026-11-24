@@ -364,3 +364,25 @@ endpoints:
         filename: gbk-sample.txt
         render-template: true
         encoding: GBK
+
+  - id: test-spel
+    path: /test/spel
+    methods: [GET]
+    request:
+      params:
+        - name: age
+          in: QUERY
+          type: INT
+          default-value: "18"
+        - name: name
+          in: QUERY
+          default-value: guest
+    response:
+      type: json
+      json:
+        level: "${spel: #params['age'] >= 18 ? 'adult' : 'minor'}"
+        nextAge: "${spel: #params['age'] + 1}"
+        greeting: "${spel: 'hello ' + #query['name']}"
+        upper: "${spel: #query['name'].toUpperCase()}"
+        vip: "${spel: #query['name'].toUpperCase().contains('VIP')}"
+        traceId: "${spel: #traceId}"

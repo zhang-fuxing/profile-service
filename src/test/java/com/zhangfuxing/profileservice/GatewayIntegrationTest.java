@@ -239,11 +239,11 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(23, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(24, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         JsonNode endpoints = body.get("endpoints");
-        assertTrue(endpoints.isArray() && endpoints.size() == 23);
+        assertTrue(endpoints.isArray() && endpoints.size() == 24);
         for (JsonNode endpoint : endpoints) {
             assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
                     "每个接口都应标注来源文件，便于管理台按来源过滤");
@@ -428,6 +428,28 @@ class GatewayIntegrationTest {
         assertEquals(java.time.LocalDate.now().toString(), body.get("today").asText());
         assertEquals(java.time.LocalDate.now().plusDays(7)
                 .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE), body.get("compact").asText());
+    }
+
+    @Test
+    void spelExpressionsEvaluateWithRequestVariables() throws Exception {
+        HttpResponse<String> defaults = exchange("GET", "/test/spel", Map.of(), null);
+        assertEquals(200, defaults.statusCode(), defaults.body());
+        JsonNode body = objectMapper.readTree(defaults.body());
+        assertEquals("adult", body.get("level").asText(), "默认 age=18 应命中 adult");
+        assertEquals(19, body.get("nextAge").asInt(), "SpEL 数字运算应保留数值类型");
+        assertEquals("hello guest", body.get("greeting").asText());
+        assertEquals("GUEST", body.get("upper").asText());
+        assertFalse(body.get("vip").asBoolean());
+
+        HttpResponse<String> vip = exchange("GET", "/test/spel?age=17&name=VIP-user", Map.of(), null);
+        assertEquals(200, vip.statusCode());
+        JsonNode vipBody = objectMapper.readTree(vip.body());
+        assertEquals("minor", vipBody.get("level").asText());
+        assertEquals(18, vipBody.get("nextAge").asInt());
+        assertEquals("hello VIP-user", vipBody.get("greeting").asText());
+        assertEquals("VIP-USER", vipBody.get("upper").asText());
+        assertTrue(vipBody.get("vip").asBoolean());
+        assertTrue(vipBody.get("traceId").asText().length() > 0);
     }
 
     @Test

@@ -19,7 +19,7 @@
 | `gateway.config` | 全局配置、YAML 加载、CORS | model、support、Spring 配置 |
 | `gateway.model` | 配置模型（纯 POJO） | 仅 JDK |
 | `gateway.core` | 路由、匹配、场景、执行器、快照 | model、request、render、support |
-| `gateway.request` | 请求上下文、参数解析、占位符 | model、support、Jackson |
+| `gateway.request` | 请求上下文、参数解析、占位符 | model、support、Jackson、Spring Expression |
 | `gateway.render` | 响应体渲染器 | model、request、support |
 | `gateway.web` | HandlerMapping/Adapter、过滤器、管理端点 | 以上全部 + Servlet API |
 | `gateway.openapi` | 配置 → OpenAPI | model、core、config |
@@ -145,6 +145,8 @@ public class CsvRenderer implements BodyRenderer {
 3. 若函数涉及假数据等独立数据源，放到 `FakeDataGenerator` 一类辅助类，保持解析器只负责编排。
 4. 补集成测试：命中、缺失、默认值三种路径。
 5. 若函数有副作用（随机、自增），在文档注明「每次出现独立求值」。
+
+`${spel: ...}` 是独立分支，由 `SpelEvaluator` 使用标准求值上下文执行，不走注册表；它允许方法调用与类型引用，改动时必须保持“只加载可信配置”的边界。新增 SpEL 变量或函数的完整步骤见 [SPEL.md 第 16 节](SPEL.md#16-新增可用变量开发)。
 
 ### 7.3 新增参数类型/来源
 

@@ -24,6 +24,7 @@ public final class PlaceholderSyntax {
     public static final String NOW_PATTERN = "now:";
     public static final String RANDOM = "random:";
     public static final String RANDOM_INT = "random-int:";
+    public static final String SPEL = "spel:";
 
     public static final String UUID = "uuid";
     public static final String SEQ = "seq";

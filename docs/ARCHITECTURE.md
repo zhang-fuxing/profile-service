@@ -114,6 +114,7 @@ Tomcat
 - 未声明且不存在 → `strict-placeholders=true` 时 500，避免拼写错误静默变空串；可用 `:-默认值` 兜底。
 - 内置函数（`uuid`/`seq`/`now`/`random`/`fake:*` 等）**每次出现独立求值**。需要「同一值多处复用」时，先赋值给结构化字段，或使用 `traceId` 这类请求级常量。
 - 占位符解析采用注册表分派：无参函数走精确匹配，命名空间与带参函数走前缀匹配（最长前缀优先），最后才回落到未声明参数名。语法常量集中在 `PlaceholderSyntax`，新增函数只注册实现，不改 `lookup`；假数据生成独立在 `FakeDataGenerator`。
+- `${spel: ...}` 由 `SpelEvaluator` 使用标准 SpEL 求值上下文执行，暴露 params/query/path/header/form/json/store 等变量，适合条件、算术与方法调用；标准上下文具备脚本能力，只应加载可信配置。
 - 同名查询参数同时保留「首个值」与「完整列表」：`${query.tag}` 兼容旧语义取第一个，`${query.tag[i]}` / `${query.tag[*]}` 取指定位置或数组。
 - multipart：字段写入 `form`，文件保存为 `UploadedFile(filename, contentType, size, bytes)`，通过 `file.<name>.*` 读取；原始 multipart 报文不进入 `body`。
 
@@ -153,7 +154,7 @@ XML 结构渲染由 `XmlWriter` 完成，数组子元素名来自 `response.xml-
 
 - 框架级：`METHOD_NOT_ALLOWED`、`UNSUPPORTED_MEDIA_TYPE`、`NOT_ACCEPTABLE`、`NOT_FOUND`、`PAYLOAD_TOO_LARGE`
 - 参数级：`PARAM_REQUIRED`、`PARAM_PATTERN`、`PARAM_LENGTH`、`PARAM_RANGE`、`PARAM_TYPE`、`HEADER_REQUIRED`
-- 配置/运行级：`PLACEHOLDER_NOT_FOUND`、`INVALID_JSON_RESPONSE`、`FILE_NOT_FOUND`、`UNKNOWN_RESPONSE_TYPE`、`INTERNAL_ERROR`
+- 配置/运行级：`PLACEHOLDER_NOT_FOUND`、`INVALID_PLACEHOLDER`、`SPEL_ERROR`、`INVALID_JSON_RESPONSE`、`FILE_NOT_FOUND`、`UNKNOWN_RESPONSE_TYPE`、`INTERNAL_ERROR`
 - 运行时能力：`ENDPOINT_DISABLED`、`FAULT_INJECTED`、`ENDPOINT_NOT_FOUND`、`INVALID_FAULT`、`REQUEST_NOT_FOUND`、`STORE_ITEM_NOT_FOUND`、`STORE_BODY_REQUIRED`、`STORE_KEY_REQUIRED`、`INVALID_STORE`、`PROXY_ERROR`、`INVALID_PROXY`
 
 ## 10. 并发与线程安全
