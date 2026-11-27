@@ -35,6 +35,9 @@ public class EndpointDefinition {
     /** 响应前的人为延迟（毫秒），用于模拟慢接口。 */
     private long delayMs;
 
+    /** 端点级访问控制；为空表示不校验。 */
+    private AccessDefinition access;
+
     private RequestDefinition request = new RequestDefinition();
 
     private ResponseDefinition response = new ResponseDefinition();
@@ -112,6 +115,14 @@ public class EndpointDefinition {
 
     public void setDelayMs(long delayMs) {
         this.delayMs = delayMs;
+    }
+
+    public AccessDefinition getAccess() {
+        return access;
+    }
+
+    public void setAccess(AccessDefinition access) {
+        this.access = access;
     }
 
     public RequestDefinition getRequest() {

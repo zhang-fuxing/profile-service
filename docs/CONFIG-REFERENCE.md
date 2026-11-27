@@ -94,6 +94,7 @@ endpoints:
 | `consumes` | list | `[]` | 可接受的请求 Content-Type；仅在请求有 body 时校验 |
 | `produces` | list | `[]` | 可返回的 Content-Type；用于 406 判断与 OpenAPI |
 | `delay-ms` | long | `0` | 响应前延迟，用于模拟慢接口 |
+| `access` | object | — | 端点访问控制，见 2.8 |
 | `request` | object | — | 见 2.2 |
 | `response` | object | — | 见 2.3 |
 | `scenarios` | list | `[]` | 见 2.5 |
@@ -199,20 +200,26 @@ xml:
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `path` | string | 必填 | 共享目录根路径，仅支持文件系统；支持 `./share`、`D:/share`、`file:./share`，不支持 `classpath:`；支持占位符 |
-| `listing` | bool | `true` | 是否允许目录浏览；`false` 时目录请求返回 403 |
+| `listing` | bool | `true` | 是否允许目录浏览；`false` 时目录请求返回 403（存在 `index-file` 时仍会展示首页） |
 | `download` | bool | `true` | 直接访问文件时默认 `attachment`；`false` 时默认 `inline` |
-| `show-hidden` | bool | `false` | 是否在列表中显示 `.` 开头或带隐藏属性的文件 |
-| `max-entries` | int | `2000` | 单次列表最多展示的条目数，超出会截断并提示 |
+| `show-hidden` | bool | `false` | 是否在列表中显示 `.` 开头或带隐藏属性的文件；关闭时直链访问隐藏文件返回 403 |
+| `max-entries` | int | `2000` | 单次列表最多展示的条目数，超出会截断并提示；同时限制 ZIP 内文件数 |
+| `index-file` | string | `index.html` | 目录首页文件名；存在时优先返回该文件而不是列表，置空可关闭 |
+| `zip` | bool | `true` | 是否允许 `?download=zip` 把当前目录流式打包下载 |
+| `max-file-bytes` | long | `0` | 单文件下载大小上限，超过返回 413；`0` 表示不限 |
+| `max-zip-bytes` | long | `0` | ZIP 打包总大小上限，超过返回 413；`0` 表示不限 |
 
 文件访问行为：
 
 - 目录 URL 没有结尾 `/` 时返回 302，补上 `/` 后再展示列表，保证列表内的相对链接正确。
 - 文件默认 `Content-Disposition: attachment`；追加 `?download=false` 可改为 `inline` 预览，`?download=true` 可强制下载。
+- 目录追加 `?download=zip` 可下载 ZIP 包；ZIP 采用流式写出，不整体读入内存，内嵌路径保留相对目录结构。
 - `Content-Type` 按扩展名推断，文本类型会补 `charset`；中文文件名按 RFC 5987 编码。
 - 相对路径会与根目录拼接并规范化；`..` 越界、绝对路径、指向根目录外的软链接返回 403；路径不存在返回 404。
+- 文件支持单段 `Range`（206/416）、`ETag`/`Last-Modified` 与 `If-None-Match`/`If-Modified-Since`/`If-Range`（304），并返回 `Accept-Ranges: bytes`。
 - 目录信息实时读取，不缓存；文件按流输出，不整体读入内存。
 
-> 该响应类型没有额外鉴权，等同于把配置指定的目录开放给能访问该端口的调用方。生产环境应只绑定内网地址，并避免把含敏感信息的目录配置为共享根。
+> 该响应类型默认没有额外鉴权，等同于把配置指定的目录开放给能访问该端口的调用方；可通过端点级 `access` 增加令牌、Basic Auth 或 IP 白名单。生产环境仍应只绑定内网地址，并避免把含敏感信息的目录配置为共享根。
 
 ### 2.5 `scenario`
 
@@ -290,6 +297,39 @@ response:
 
 上游返回的状态码、`Content-Type`、`Content-Disposition`、`Cache-Control` 会回写；网络异常或超时统一 502 `PROXY_ERROR`。请求方法与方法体原样透传。
 
+### 2.8 `access`（端点访问控制）
+
+```yaml
+- id: secured-api
+  path: /api/secure
+  methods: [GET]
+  access:
+    token: "s3cret-token"
+    header: X-Access-Token
+    query: access_token
+    cookie: GW_ACCESS_TOKEN
+    basic-username: demo
+    basic-password: demo123
+    allow-ips: [127.0.0.1, "10.0.*.*"]
+  response:
+    type: json
+    json:
+      ok: true
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `token` | string | — | 期望的令牌值，常量时间比较；为空表示不启用令牌 |
+| `header` | string | `X-Access-Token` | 令牌请求头名 |
+| `query` | string | — | 可选：同时接受该查询参数名中的令牌 |
+| `cookie` | string | — | 可选：同时接受该 Cookie 中的令牌 |
+| `basic-username` / `basic-password` | string | — | Basic Auth 用户名与密码，必须成对配置 |
+| `allow-ips` | list | `[]` | IP 白名单，支持精确 IP 与 `*` 通配（如 `10.0.*.*`）；为空表示不限制 |
+
+规则按 `IP 白名单 → Basic Auth → 令牌` 顺序校验，**所有已配置的规则都必须通过**；未配置任何规则时启动校验会直接报错。IP 不通过返回 403 `ACCESS_IP_FORBIDDEN`；Basic/令牌不通过返回 401 `ACCESS_UNAUTHORIZED`，Basic 场景会带 `WWW-Authenticate` 响应头。
+
+`access` 在参数解析与响应渲染之前执行，未通过时不会记录请求体、也不会执行业务逻辑。IP 取 `request.getRemoteAddr()`，不信任 `X-Forwarded-For`；部署在反向代理后时，应让代理直连或按代理地址配置白名单。
+
 ## 3. 占位符
 
 语法 `${表达式}`，支持 `${表达式:-默认值}`。
@@ -351,7 +391,8 @@ response:
 - XML 顶层单键、元素名合法；`xml-item-name` 合法
 - 场景必须有 `when`
 - `store` 必须有 `name` 与合法 `operation`；`proxy` 必须有 `base-url`
-- `file.encoding` 必须是 JVM 支持的字符集；`directory.max-entries` 必须大于 0
+- `file.encoding` 必须是 JVM 支持的字符集；`directory.max-entries` 必须大于 0，`max-file-bytes`/`max-zip-bytes` 不能为负数
+- `access` 必须至少配置 token、Basic 或 IP 白名单之一；Basic 用户名与密码必须成对出现
 - 占位符：括号配对、命名空间合法、未声明参数名报错；`fake:` 只接受 name/phone/id-card/date；`spel:` 表达式可解析
 - 条件至少有一个判定字段
 

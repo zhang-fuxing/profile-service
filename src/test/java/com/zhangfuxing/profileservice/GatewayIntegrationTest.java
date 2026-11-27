@@ -14,8 +14,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -239,11 +242,11 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(25, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(29, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         JsonNode endpoints = body.get("endpoints");
-        assertTrue(endpoints.isArray() && endpoints.size() == 25);
+        assertTrue(endpoints.isArray() && endpoints.size() == 29);
         for (JsonNode endpoint : endpoints) {
             assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
                     "每个接口都应标注来源文件，便于管理台按来源过滤");
@@ -565,6 +568,109 @@ class GatewayIntegrationTest {
         assertEquals("中文文件名下载测试\n", response.body());
         assertTrue(response.headers().firstValue("Content-Disposition").orElse("")
                 .contains("filename*=UTF-8''"));
+    }
+
+    @Test
+    void directoryFileSupportsRangeRequests() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/share/hello.txt",
+                Map.of("Range", "bytes=0-4"), null);
+
+        assertEquals(206, response.statusCode());
+        assertEquals("hello", response.body());
+        assertEquals("bytes 0-4/12", response.headers().firstValue("Content-Range").orElse(""));
+        assertEquals("bytes", response.headers().firstValue("Accept-Ranges").orElse(""));
+    }
+
+    @Test
+    void directoryFileSupportsEtagRevalidation() throws Exception {
+        HttpResponse<String> first = exchange("GET", "/test/share/hello.txt", Map.of(), null);
+        assertEquals(200, first.statusCode());
+        String etag = first.headers().firstValue("ETag").orElse("");
+        assertFalse(etag.isEmpty());
+
+        HttpResponse<String> second = exchange("GET", "/test/share/hello.txt",
+                Map.of("If-None-Match", etag), null);
+        assertEquals(304, second.statusCode());
+        assertTrue(second.body().isEmpty());
+    }
+
+    @Test
+    void directoryCanBeDownloadedAsZip() throws Exception {
+        HttpResponse<byte[]> response = exchangeBytes("/test/share/sub/?download=zip");
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/zip"));
+        assertTrue(response.headers().firstValue("Content-Disposition").orElse("").contains("sub.zip"));
+        try (ZipInputStream zip = new ZipInputStream(new java.io.ByteArrayInputStream(response.body()))) {
+            ZipEntry entry = zip.getNextEntry();
+            assertEquals("nested.txt", entry.getName());
+            assertEquals("nested-content-42\n", new String(zip.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void directoryIndexFileIsServedInsteadOfListing() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/share/with-index/", Map.of(), null);
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
+        assertTrue(response.body().contains("index-page"));
+        assertFalse(response.body().contains("目录列表"));
+    }
+
+    @Test
+    void hiddenDirectoryFileCannotBeAccessedDirectly() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/share/.secret.txt", Map.of(), null);
+
+        assertEquals(403, response.statusCode());
+        assertEquals("DIRECTORY_HIDDEN", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void tokenAccessAcceptsHeaderQueryAndCookie() throws Exception {
+        assertEquals(401, exchange("GET", "/test/secured/token", Map.of(), null).statusCode());
+
+        assertEquals(401, exchange("GET", "/test/secured/token",
+                Map.of("X-Access-Token", "wrong"), null).statusCode());
+
+        HttpResponse<String> byHeader = exchange("GET", "/test/secured/token",
+                Map.of("X-Access-Token", "test-token"), null);
+        assertEquals(200, byHeader.statusCode());
+        assertEquals("token", objectMapper.readTree(byHeader.body()).get("scope").asText());
+
+        HttpResponse<String> byQuery = exchange("GET",
+                "/test/secured/token?access_token=test-token", Map.of(), null);
+        assertEquals(200, byQuery.statusCode());
+
+        HttpResponse<String> byCookie = exchange("GET", "/test/secured/token",
+                Map.of("Cookie", "GW_ACCESS_TOKEN=test-token"), null);
+        assertEquals(200, byCookie.statusCode());
+    }
+
+    @Test
+    void basicAuthRejectsMissingOrWrongCredentials() throws Exception {
+        HttpResponse<String> missing = exchange("GET", "/test/secured/basic", Map.of(), null);
+        assertEquals(401, missing.statusCode());
+        assertTrue(missing.headers().firstValue("WWW-Authenticate").orElse("").startsWith("Basic"));
+
+        String good = "Basic " + Base64.getEncoder()
+                .encodeToString("demo:demo123".getBytes(StandardCharsets.UTF_8));
+        assertEquals(200, exchange("GET", "/test/secured/basic",
+                Map.of("Authorization", good), null).statusCode());
+
+        String bad = "Basic " + Base64.getEncoder()
+                .encodeToString("demo:wrong".getBytes(StandardCharsets.UTF_8));
+        assertEquals(401, exchange("GET", "/test/secured/basic",
+                Map.of("Authorization", bad), null).statusCode());
+    }
+
+    @Test
+    void ipAllowListGrantsLocalAndRejectsOtherRanges() throws Exception {
+        assertEquals(200, exchange("GET", "/test/secured/ip", Map.of(), null).statusCode());
+
+        HttpResponse<String> denied = exchange("GET", "/test/secured/ip-deny", Map.of(), null);
+        assertEquals(403, denied.statusCode());
+        assertEquals("ACCESS_IP_FORBIDDEN", objectMapper.readTree(denied.body()).get("code").asText());
     }
 
     private HttpResponse<byte[]> exchangeBytes(String path) throws Exception {

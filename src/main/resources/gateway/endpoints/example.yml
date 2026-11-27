@@ -220,6 +220,14 @@ endpoints:
   #       listing: true
   #       download: true
   #       show-hidden: false
+  #       index-file: index.html
+  #       zip: true
+  #       max-file-bytes: 0
+  #       max-zip-bytes: 0
+  #   access:
+  #     token: change-me
+  #     header: X-Access-Token
+  #     allow-ips: [127.0.0.1]
 
   # ---------------------------------------------------------------------------
   # 6. 场景剧本：按请求头返回 500、按查询参数模拟慢响应

@@ -1,6 +1,7 @@
 package com.zhangfuxing.profileservice.gateway.support;
 
 import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
+import com.zhangfuxing.profileservice.gateway.model.AccessDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ConditionDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
@@ -147,6 +148,7 @@ public class ConfigValidator {
         if (endpoint.getDelayMs() < 0) {
             errors.add(id + ": delay-ms 不能为负数");
         }
+        validateAccess(id, endpoint.getAccess(), errors);
 
         Set<String> pathVariables = new HashSet<>();
         Matcher variableMatcher = PATH_VARIABLE.matcher(path);
@@ -222,6 +224,29 @@ public class ConfigValidator {
             }
             if (scenario.getResponse() != null) {
                 validateResponse(scenario.getResponse(), label + ".response", path, knownNames, errors);
+            }
+        }
+    }
+
+    private void validateAccess(String id, AccessDefinition access, List<String> errors) {
+        if (access == null) {
+            return;
+        }
+        if (!access.isConfigured()) {
+            errors.add(id + ": access 未配置任何有效规则（token / basic / allow-ips 至少一项）");
+            return;
+        }
+        if (access.getBasicUsername() != null && !access.getBasicUsername().isBlank()
+                && (access.getBasicPassword() == null || access.getBasicPassword().isBlank())) {
+            errors.add(id + ": access.basic-password 缺失");
+        }
+        if (access.getBasicPassword() != null && !access.getBasicPassword().isBlank()
+                && (access.getBasicUsername() == null || access.getBasicUsername().isBlank())) {
+            errors.add(id + ": access.basic-username 缺失");
+        }
+        for (String ip : access.allowIps()) {
+            if (ip == null || ip.isBlank()) {
+                errors.add(id + ": access.allow-ips 中存在空值");
             }
         }
     }
@@ -335,6 +360,12 @@ public class ConfigValidator {
                 }
                 if (directory != null && directory.getMaxEntries() < 1) {
                     errors.add(label + ": directory.max-entries 必须大于 0");
+                }
+                if (directory != null && directory.getMaxFileBytes() < 0) {
+                    errors.add(label + ": directory.max-file-bytes 不能为负数");
+                }
+                if (directory != null && directory.getMaxZipBytes() < 0) {
+                    errors.add(label + ": directory.max-zip-bytes 不能为负数");
                 }
                 if (!path.endsWith("/**")) {
                     errors.add(label + ": 使用 directory 响应时 path 必须以 /** 结尾，"

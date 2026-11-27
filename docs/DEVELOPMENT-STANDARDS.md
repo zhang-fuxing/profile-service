@@ -212,7 +212,8 @@ mvn -Dtest=GatewayIntegrationTest test
 
 1. **管理端点**：生产必须配置 `admin-token`（`/endpoints`、`/reload`、`/openapi.json`、`/fault`、`/requests`、`/recording`、`/state` 均校验），或 `admin-enabled: false`；令牌通过环境变量注入，不写进 Git。录制内容可能含完整请求体，`recording.persist-dir` 必须放在受控目录并设置文件权限。
 2. **文件响应**：`file.path` 属于受信配置；禁止把外部可控参数直接拼进路径而不加白名单（路径穿越风险）。需要动态目录时使用枚举/白名单校验。
-3. **目录共享**：`directory.path` 只配置受控的文件系统根目录；不要指向源码根、用户主目录或含密钥的目录。渲染器已限制 `..`/绝对路径/目录外软链接，但这不等于访问控制：数据端点默认无鉴权，生产环境应只在内网开放，并优先关闭目录浏览（`listing: false`）或通过外层网关限制访问。
+3. **目录共享**：`directory.path` 只配置受控的文件系统根目录；不要指向源码根、用户主目录或含密钥的目录。渲染器已限制 `..`/绝对路径/目录外软链接，但这不等于访问控制：数据端点默认无鉴权，生产环境应只在内网开放，并优先关闭目录浏览（`listing: false`）、关闭 ZIP（`zip: false`）或通过外层网关限制访问。
+4. **端点访问控制**：令牌/Basic 密码属于受信配置，生产用环境变量注入，不写进 Git；`allow-ips` 取直连地址，不信任 `X-Forwarded-For`。`access` 规则是“全部满足”，不要误以为令牌和 Basic 二选一。
 4. **请求体**：保持 `max-body-bytes` 限制；multipart 文件会整体读入内存，不要用它承接大文件上传，走专门的文件服务。
 5. **敏感信息**：响应中不要回显 Token、密码；参数标 `sensitive: true`。
 6. **跨域**：默认放开仅限开发；生产收敛 `allowed-origins`，不要同时 `*` + `allow-credentials: true`。

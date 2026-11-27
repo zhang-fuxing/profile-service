@@ -398,3 +398,53 @@ endpoints:
         listing: true
         download: true
         show-hidden: false
+
+  - id: test-secured-token
+    path: /test/secured/token
+    methods: [GET]
+    response:
+      type: json
+      json:
+        ok: true
+        scope: token
+    access:
+      token: test-token
+      header: X-Access-Token
+      query: access_token
+      cookie: GW_ACCESS_TOKEN
+
+  - id: test-secured-basic
+    path: /test/secured/basic
+    methods: [GET]
+    response:
+      type: json
+      json:
+        ok: true
+        scope: basic
+    access:
+      basic-username: demo
+      basic-password: demo123
+
+  - id: test-secured-ip
+    path: /test/secured/ip
+    methods: [GET]
+    response:
+      type: json
+      json:
+        ok: true
+        scope: ip
+    access:
+      allow-ips:
+        - 127.0.0.1
+        - "0:0:0:0:0:0:0:1"
+
+  - id: test-secured-ip-deny
+    path: /test/secured/ip-deny
+    methods: [GET]
+    response:
+      type: json
+      json:
+        ok: true
+    access:
+      allow-ips:
+        - "10.*"

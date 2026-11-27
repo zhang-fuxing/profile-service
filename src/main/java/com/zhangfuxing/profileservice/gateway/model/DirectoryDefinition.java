@@ -31,6 +31,18 @@ public class DirectoryDefinition {
     /** 单次目录列表最多返回的条目数，超出时截断并在页面上提示。 */
     private int maxEntries = 2000;
 
+    /** 目录首页文件名；目录内存在该文件时直接展示，不再输出列表。留空表示关闭。 */
+    private String indexFile = "index.html";
+
+    /** 是否允许把当前目录打包成 ZIP 下载（?download=zip）。 */
+    private boolean zip = true;
+
+    /** 单文件下载上限（字节），0 表示不限。 */
+    private long maxFileBytes;
+
+    /** ZIP 打包的总大小上限（字节），0 表示不限；超过时返回 413。 */
+    private long maxZipBytes;
+
     public String getPath() {
         return path;
     }
@@ -69,5 +81,37 @@ public class DirectoryDefinition {
 
     public void setMaxEntries(int maxEntries) {
         this.maxEntries = maxEntries;
+    }
+
+    public String getIndexFile() {
+        return indexFile;
+    }
+
+    public void setIndexFile(String indexFile) {
+        this.indexFile = indexFile;
+    }
+
+    public boolean isZip() {
+        return zip;
+    }
+
+    public void setZip(boolean zip) {
+        this.zip = zip;
+    }
+
+    public long getMaxFileBytes() {
+        return maxFileBytes;
+    }
+
+    public void setMaxFileBytes(long maxFileBytes) {
+        this.maxFileBytes = maxFileBytes;
+    }
+
+    public long getMaxZipBytes() {
+        return maxZipBytes;
+    }
+
+    public void setMaxZipBytes(long maxZipBytes) {
+        this.maxZipBytes = maxZipBytes;
     }
 }

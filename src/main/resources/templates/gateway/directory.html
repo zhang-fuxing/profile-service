@@ -72,6 +72,13 @@
             text-decoration: none;
             font-size: 13px;
         }
+        .toolbar-actions {
+            display: flex;
+            flex: none;
+            align-items: center;
+            gap: 10px;
+        }
+        .toolbar-actions .btn { margin-left: 0; }
         .panel {
             overflow: hidden;
             background: var(--panel);
@@ -185,7 +192,10 @@
                 <span th:if="${crumb.href == null}" class="current" th:text="${crumb.name}">根目录</span>
             </span>
         </nav>
-        <a th:if="${parentHref != null}" th:href="${parentHref}" class="up">↑ 返回上级</a>
+        <div class="toolbar-actions">
+            <a th:if="${parentHref != null}" th:href="${parentHref}" class="up">↑ 返回上级</a>
+            <a th:if="${zipEnabled}" th:href="${zipHref}" class="btn ghost">下载 ZIP</a>
+        </div>
     </div>
 
     <div th:if="${truncated}" class="alert">

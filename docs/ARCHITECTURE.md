@@ -47,7 +47,7 @@ Tomcat
              └─ 命中：返回 RouteMatch（路由 + 路径变量）
       → GatewayHandlerAdapter
           → GatewayEndpointExecutor
-              0. RuntimeControls：接口开关 → 故障注入（可选延迟/错误）
+              0. RuntimeControls 接口开关 → AccessGuard（IP/Basic/令牌）→ 故障注入（可选延迟/错误）
               1. RequestContextFactory：解析查询串（保留同名多值）/头/Cookie/表单/multipart/请求体（限 2MB）
               2. ParamResolver：默认值 → 必填 → 正则/长度/范围 → 类型转换
               3. ScenarioSelector：场景命中 → Accept 选变体 → 得出响应与延迟
@@ -133,7 +133,7 @@ void render(def, context, response);
 
 `proxy` 用 JDK `HttpClient` 发起请求，方法/请求体原样透传，只回写安全且必要的响应头；`store` 不是渲染器，它在渲染前修改上下文（`store.item` 等），因此任何响应类型都能配合使用。
 
-XML 结构渲染由 `XmlWriter` 完成，数组子元素名来自 `response.xml-item-name`（默认 `item`）；文件模板按 `file.encoding` 读写，默认 UTF-8。目录共享由 `DirectoryRenderer` 处理：把通配符捕获的剩余路径拼到 `directory.path` 根目录并做 `normalize`/`toRealPath` 越界校验，目录用 Thymeleaf 模板输出 HTML 列表，文件按扩展名流式输出并支持 `?download=false` 预览。
+XML 结构渲染由 `XmlWriter` 完成，数组子元素名来自 `response.xml-item-name`（默认 `item`）；文件模板按 `file.encoding` 读写，默认 UTF-8。目录共享由 `DirectoryRenderer` 处理：把通配符捕获的剩余路径拼到 `directory.path` 根目录并做 `normalize`/`toRealPath` 越界校验，目录用 Thymeleaf 模板输出 HTML 列表（存在 `index-file` 时优先返回首页），文件按扩展名流式输出，支持单段 `Range`、`ETag`/`Last-Modified` 条件请求、`?download=false` 预览与 `?download=zip` 流式打包；隐藏文件直链、越界与超限分别返回 403/413。
 
 `variants` 内容协商在 `ScenarioSelector` 内完成，变体只写差异，状态码/公共响应头从外层继承（`ResponseDefinitions.inherit`）。
 

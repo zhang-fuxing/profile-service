@@ -46,13 +46,16 @@ public class GatewayEndpointExecutor {
 
     private final StateStore stateStore;
 
+    private final EndpointAccessGuard accessGuard;
+
     public GatewayEndpointExecutor(GatewayRequestContextFactory contextFactory,
                                    GatewayParamResolver paramResolver,
                                    ScenarioSelector scenarioSelector,
                                    ResponseRendererRegistry rendererRegistry,
                                    PlaceholderResolver placeholderResolver,
                                    RuntimeControls runtimeControls,
-                                   StateStore stateStore) {
+                                   StateStore stateStore,
+                                   EndpointAccessGuard accessGuard) {
         this.contextFactory = contextFactory;
         this.paramResolver = paramResolver;
         this.scenarioSelector = scenarioSelector;
@@ -60,6 +63,7 @@ public class GatewayEndpointExecutor {
         this.placeholderResolver = placeholderResolver;
         this.runtimeControls = runtimeControls;
         this.stateStore = stateStore;
+        this.accessGuard = accessGuard;
     }
 
     public void execute(RouteMatch match, HttpServletRequest request, HttpServletResponse response)
@@ -69,6 +73,7 @@ public class GatewayEndpointExecutor {
             throw new GatewayException(503, "ENDPOINT_DISABLED",
                     "接口已通过管理控制台关闭: " + endpoint.getId());
         }
+        accessGuard.check(endpoint, request);
         request.setAttribute(GatewayAttributes.ENDPOINT_ID, endpoint.getId());
 
         GatewayRequestContext context = contextFactory.create(endpoint, request, match.pathVariables());
