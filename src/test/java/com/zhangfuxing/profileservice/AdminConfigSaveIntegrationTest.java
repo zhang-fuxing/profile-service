@@ -36,6 +36,8 @@ class AdminConfigSaveIntegrationTest {
 
     private static final Path CONFIG = DIR.resolve("editable.yml");
 
+    private static final Path HISTORY_CONFIG = DIR.resolve("history.yml");
+
     private static final String ORIGINAL = """
             endpoints:
               - id: editable-original
@@ -47,6 +49,28 @@ class AdminConfigSaveIntegrationTest {
                   json:
                     ok: true
                     name: original
+            """;
+
+    private static final String HISTORY_V1 = """
+            endpoints:
+              - id: history-original
+                path: /history/original
+                methods: [GET]
+                response:
+                  type: json
+                  json:
+                    version: 1
+            """;
+
+    private static final String HISTORY_V2 = """
+            endpoints:
+              - id: history-changed
+                path: /history/changed
+                methods: [GET]
+                response:
+                  type: json
+                  json:
+                    version: 2
             """;
 
     private static final String CHANGED = """
@@ -75,6 +99,7 @@ class AdminConfigSaveIntegrationTest {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws IOException {
         Files.writeString(CONFIG, ORIGINAL, StandardCharsets.UTF_8);
+        Files.writeString(HISTORY_CONFIG, HISTORY_V1, StandardCharsets.UTF_8);
         registry.add("gateway.endpoint-files[0]",
                 () -> "file:" + DIR.toString().replace('\\', '/') + "/*.yml");
     }
@@ -91,7 +116,7 @@ class AdminConfigSaveIntegrationTest {
         assertEquals(200, save.statusCode(), save.body());
         JsonNode saved = objectMapper.readTree(save.body());
         assertTrue(saved.get("saved").asBoolean());
-        assertEquals(1, saved.get("endpointCount").asInt());
+        assertEquals(2, saved.get("endpointCount").asInt());
 
         assertEquals(200, exchange("GET", "/editable/changed", Map.of(), null).statusCode());
         assertEquals(404, exchange("GET", "/editable/original", Map.of(), null).statusCode());
@@ -107,6 +132,33 @@ class AdminConfigSaveIntegrationTest {
         assertEquals(400, save.statusCode());
         assertEquals("CONFIG_FILE_INVALID", objectMapper.readTree(save.body()).get("code").asText());
         assertEquals(before, Files.readString(CONFIG, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void listsHistoryAndRollsBackPreviousVersion() throws Exception {
+        HttpResponse<String> save = exchange("PUT", "/__gateway/config-files/history.yml",
+                Map.of("X-Admin-Token", "test-admin-token", "Content-Type", "text/plain;charset=UTF-8"),
+                HISTORY_V2);
+        assertEquals(200, save.statusCode(), save.body());
+
+        JsonNode history = objectMapper.readTree(exchange("GET",
+                "/__gateway/config-files/history.yml/history",
+                Map.of("X-Admin-Token", "test-admin-token"), null).body());
+        assertTrue(history.get("history").size() >= 1);
+        String id = history.get("history").get(0).get("id").asText();
+
+        JsonNode snapshot = objectMapper.readTree(exchange("GET",
+                "/__gateway/config-files/history.yml/history/" + id,
+                Map.of("X-Admin-Token", "test-admin-token"), null).body());
+        assertTrue(snapshot.get("content").asText().contains("history-original"));
+
+        HttpResponse<String> rollback = exchange("POST",
+                "/__gateway/config-files/history.yml/history/" + id + "/rollback",
+                Map.of("X-Admin-Token", "test-admin-token"), null);
+        assertEquals(200, rollback.statusCode(), rollback.body());
+        assertEquals(HISTORY_V1, Files.readString(HISTORY_CONFIG, StandardCharsets.UTF_8));
+        assertEquals(200, exchange("GET", "/history/original", Map.of(), null).statusCode());
+        assertEquals(404, exchange("GET", "/history/changed", Map.of(), null).statusCode());
     }
 
     private static Path createDir() {

@@ -31,6 +31,8 @@
 | 链路追踪 | `X-Request-Id` 继承 + `X-Trace-Id` 回写 + MDC + 访问日志（慢请求 WARN） |
 | 热加载 | `POST /__gateway/reload`；可开启文件变更自动检测 |
 | 管理端点 | 接口清单、健康检查、OpenAPI 3.0，内置浏览器管理控制台页面 |
+| 配置增强 | 配置文件在线校验/保存、自动历史备份与回滚、OpenAPI/Postman/HAR 一键转 endpoints YAML |
+| 回放与断言 | 请求记录一键重放；端点可配状态码、Content-Type、body 包含/不包含、耗时上限断言 |
 | 启动即校验 | 路由冲突、正则非法、占位符拼错、文件缺失等在启动期暴露，fail-fast |
 
 ## 快速开始
@@ -153,15 +155,27 @@ curl -X POST -H 'X-Admin-Token: your-token' -H 'Content-Type: text/plain' \
   --data-binary @endpoints/demo.yml 'http://localhost:3000/__gateway/config-files/demo.yml/validate'
 curl -X PUT -H 'X-Admin-Token: your-token' -H 'Content-Type: text/plain' \
   --data-binary @endpoints/demo.yml 'http://localhost:3000/__gateway/config-files/demo.yml'
+
+# 配置历史与回滚
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/config-files/demo.yml/history'
+curl -X POST -H 'X-Admin-Token: your-token' \
+  'http://localhost:3000/__gateway/config-files/demo.yml/history/<id>/rollback'
+
+# 导入 OpenAPI / Postman / HAR（请求体是 JSON 原文）
+curl -X POST -H 'X-Admin-Token: your-token' -H 'Content-Type: text/plain' \
+  --data-binary @openapi.json 'http://localhost:3000/__gateway/import/preview?format=openapi'
+
+# 重放一条请求记录并按端点 assertions 校验
+curl -X POST -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/requests/1/replay'
 ```
 
 管理控制台使用 Thymeleaf 渲染，按功能拆成三个页面：
 
 - `http://localhost:3000/__gateway/ui`：接口概览、搜索/来源过滤、重载、OpenAPI、故障注入与内存数据清理。
-- `http://localhost:3000/__gateway/ui/requests`：请求记录、详情与回放 YAML。
-- `http://localhost:3000/__gateway/ui/config`：端点配置文件查看、编辑、校验与保存。
+- `http://localhost:3000/__gateway/ui/requests`：请求记录、详情、回放 YAML 与一键重放（按端点断言显示 PASS/FAIL）。
+- `http://localhost:3000/__gateway/ui/config`：端点配置文件查看、编辑、校验、保存、历史版本回滚，以及 OpenAPI/Postman/HAR 导入预览。
 
-配置了 `admin-token` 时，页面会先显示登录页，输入令牌后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。配置文件保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，保存成功后自动热加载，失败则回滚原文件；classpath 内的配置只读。
+配置了 `admin-token` 时，页面会先显示登录页，输入令牌后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。配置文件保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，保存成功后自动热加载，失败则回滚原文件；写盘前会自动备份到同目录 `.config-history/<文件名>/`，最多保留 100 份；classpath 内的配置只读。
 
 ## 配置入口
 

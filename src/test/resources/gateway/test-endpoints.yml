@@ -448,3 +448,19 @@ endpoints:
     access:
       allow-ips:
         - "10.*"
+
+  - id: test-assert-pass
+    path: /test/assert/pass
+    methods: [GET]
+    produces: [application/json]
+    response:
+      type: json
+      json:
+        ok: true
+        scope: assertion
+    assertions:
+      status: 200
+      content-type: application/json
+      body-contains: ["assertion"]
+      body-not-contains: ["forbidden"]
+      max-duration-ms: 1000

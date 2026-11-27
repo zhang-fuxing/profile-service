@@ -95,6 +95,7 @@ endpoints:
 | `produces` | list | `[]` | 可返回的 Content-Type；用于 406 判断与 OpenAPI |
 | `delay-ms` | long | `0` | 响应前延迟，用于模拟慢接口 |
 | `access` | object | — | 端点访问控制，见 2.8 |
+| `assertions` | object | — | 回放断言，见 2.9 |
 | `request` | object | — | 见 2.2 |
 | `response` | object | — | 见 2.3 |
 | `scenarios` | list | `[]` | 见 2.5 |
@@ -330,6 +331,34 @@ response:
 
 `access` 在参数解析与响应渲染之前执行，未通过时不会记录请求体、也不会执行业务逻辑。IP 取 `request.getRemoteAddr()`，不信任 `X-Forwarded-For`；部署在反向代理后时，应让代理直连或按代理地址配置白名单。
 
+### 2.9 `assertions`（回放断言）
+
+```yaml
+- id: check-profile
+  path: /api/profile
+  methods: [GET]
+  response:
+    type: json
+    json:
+      ok: true
+  assertions:
+    status: 200
+    content-type: application/json
+    body-contains: ['"ok":true']
+    body-not-contains: ["error"]
+    max-duration-ms: 800
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `status` | int | — | 期望状态码，100-599 |
+| `content-type` | string | — | 期望 Content-Type，忽略大小写与 `charset` 等参数 |
+| `body-contains` | list | `[]` | 响应体必须全部包含的文本 |
+| `body-not-contains` | list | `[]` | 响应体不能包含的文本，命中任一即失败 |
+| `max-duration-ms` | long | — | 最大允许耗时，不能为负数 |
+
+断言只在「请求记录一键重放」时执行，返回逐项 PASS/FAIL；普通线上请求不额外读取响应体。重放使用服务本机地址，录制时被打码的 `Authorization`/`Cookie` 不会自动带回，安全端点需要重新提供凭证。
+
 ## 3. 占位符
 
 语法 `${表达式}`，支持 `${表达式:-默认值}`。
@@ -393,6 +422,7 @@ response:
 - `store` 必须有 `name` 与合法 `operation`；`proxy` 必须有 `base-url`
 - `file.encoding` 必须是 JVM 支持的字符集；`directory.max-entries` 必须大于 0，`max-file-bytes`/`max-zip-bytes` 不能为负数
 - `access` 必须至少配置 token、Basic 或 IP 白名单之一；Basic 用户名与密码必须成对出现
+- `assertions` 至少配置一项；`status` 在 100-599，`max-duration-ms` 不能为负数
 - 占位符：括号配对、命名空间合法、未声明参数名报错；`fake:` 只接受 name/phone/id-card/date；`spel:` 表达式可解析
 - 条件至少有一个判定字段
 

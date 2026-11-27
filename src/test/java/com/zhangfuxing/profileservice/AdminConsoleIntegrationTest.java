@@ -153,7 +153,7 @@ class AdminConsoleIntegrationTest {
         assertEquals(200, valid.statusCode());
         JsonNode validBody = objectMapper.readTree(valid.body());
         assertTrue(validBody.get("valid").asBoolean());
-        assertEquals(29, validBody.get("endpointCount").asInt());
+        assertEquals(30, validBody.get("endpointCount").asInt());
 
         HttpResponse<String> invalid = exchange("POST",
                 "/__gateway/config-files/test-endpoints.yml/validate",
@@ -163,6 +163,26 @@ class AdminConsoleIntegrationTest {
         JsonNode invalidBody = objectMapper.readTree(invalid.body());
         assertFalse(invalidBody.get("valid").asBoolean());
         assertTrue(invalidBody.get("errors").size() > 0);
+    }
+
+    @Test
+    void previewsImportedOpenApiAsEndpointYaml() throws Exception {
+        String openapi = """
+                {"openapi":"3.0.0","paths":{"/imported/{id}":{"get":{
+                  "operationId":"importedThing",
+                  "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
+                  "responses":{"200":{"content":{"application/json":{"example":{"ok":true}}}}}
+                }}}}
+                """;
+        HttpResponse<String> response = exchange("POST",
+                "/__gateway/import/preview?format=auto",
+                Map.of("X-Admin-Token", "test-admin-token", "Content-Type", "text/plain;charset=UTF-8"),
+                openapi);
+        assertEquals(200, response.statusCode(), response.body());
+        JsonNode result = objectMapper.readTree(response.body());
+        assertEquals("openapi", result.get("format").asText());
+        assertEquals(1, result.get("endpointCount").asInt());
+        assertTrue(result.get("yaml").asText().contains("path: /imported/{id}"));
     }
 
     @Test

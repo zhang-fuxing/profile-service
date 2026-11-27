@@ -101,7 +101,7 @@ Tomcat
 - `ConfigValidator`：校验必填项、枚举、正则/日期格式、路由冲突（`{id}` 与 `{profileId}` 视作同一路径）、占位符命名空间、响应体完整性。失败时 `fail-fast=true` 直接阻止启动。
 - `GatewayRegistry`：把校验后的配置编译成 `Route` 列表，整体替换 `AtomicReference<Snapshot>`。
 - 热加载：`POST /__gateway/reload`（可配令牌）；`reload-interval-seconds > 0` 时后台线程比较「文件指纹」自动重载。校验失败保留旧快照，线上不受影响。
-- 管理控制台：Thymeleaf 页面分为 `/__gateway/ui`（接口概览）、`/__gateway/ui/requests`（请求记录）、`/__gateway/ui/config`（配置文件）。页面共用页头、静态 CSS/JS；数据由 `/endpoints`、`/reload`、`/openapi.json`、`/health`、`/fault`、`/requests`、`/state`、`/config-files` 提供。配置 `admin-token` 后页面需登录，登录签发 HttpOnly 会话 Cookie，接口同时接受 `X-Admin-Token`；`admin-token` 为空时开发模式不鉴权。
+- 管理控制台：Thymeleaf 页面分为 `/__gateway/ui`（接口概览）、`/__gateway/ui/requests`（请求记录）、`/__gateway/ui/config`（配置文件）。页面共用页头、静态 CSS/JS；数据由 `/endpoints`、`/reload`、`/openapi.json`、`/health`、`/fault`、`/requests`、`/requests/{id}/replay`、`/state`、`/config-files`、`/config-files/{name}/history`、`/import/preview` 提供。配置 `admin-token` 后页面需登录，登录签发 HttpOnly 会话 Cookie，接口同时接受 `X-Admin-Token`；`admin-token` 为空时开发模式不鉴权。配置保存前在 `.config-history/<文件名>/` 备份旧版本，保留 100 份；导入器只把 OpenAPI/Postman/HAR 转成 YAML 预览，不直接落盘，最终仍走保存校验。
 - 运行时状态与配置分离：接口开关（`RuntimeControls`）、故障参数、录制缓冲、store 都在内存，`/reload` 只替换路由快照，不会清掉这些运行时状态。
 
 快照不可变 + 整体替换，保证请求线程看到的路由集合一致，不会出现半新半旧。

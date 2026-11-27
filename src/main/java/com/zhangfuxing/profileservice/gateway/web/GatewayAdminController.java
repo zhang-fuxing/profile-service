@@ -1,5 +1,7 @@
 package com.zhangfuxing.profileservice.gateway.web;
 
+import com.zhangfuxing.profileservice.gateway.admin.RequestReplayService;
+import com.zhangfuxing.profileservice.gateway.admin.SpecImporter;
 import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
 import com.zhangfuxing.profileservice.gateway.core.GatewayRegistry;
 import com.zhangfuxing.profileservice.gateway.core.RequestArchive;
@@ -70,6 +72,10 @@ public class GatewayAdminController {
 
     private final StateStore stateStore;
 
+    private final SpecImporter specImporter;
+
+    private final RequestReplayService replayService;
+
     public GatewayAdminController(AdminAuthService authService,
                                   EndpointConfigFileService configFileService,
                                   GatewayRegistry registry,
@@ -78,7 +84,9 @@ public class GatewayAdminController {
                                   RuntimeControls runtimeControls,
                                   RequestRecorder requestRecorder,
                                   RequestArchive requestArchive,
-                                  StateStore stateStore) {
+                                  StateStore stateStore,
+                                  SpecImporter specImporter,
+                                  RequestReplayService replayService) {
         this.authService = authService;
         this.configFileService = configFileService;
         this.registry = registry;
@@ -88,6 +96,8 @@ public class GatewayAdminController {
         this.requestRecorder = requestRecorder;
         this.requestArchive = requestArchive;
         this.stateStore = stateStore;
+        this.specImporter = specImporter;
+        this.replayService = replayService;
     }
 
     @GetMapping("/session")
@@ -150,6 +160,28 @@ public class GatewayAdminController {
         return configFileService.read(name);
     }
 
+    @GetMapping("/config-files/{name}/history")
+    public Map<String, Object> configHistory(@PathVariable("name") String name) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("file", name);
+        result.put("history", configFileService.history(name));
+        return result;
+    }
+
+    @GetMapping("/config-files/{name}/history/{id}")
+    public EndpointConfigFileService.ConfigHistoryContent configHistoryContent(
+            @PathVariable("name") String name,
+            @PathVariable("id") String id) {
+        return configFileService.historyContent(name, id);
+    }
+
+    @PostMapping("/config-files/{name}/history/{id}/rollback")
+    public EndpointConfigFileService.SaveResult rollbackConfig(
+            @PathVariable("name") String name,
+            @PathVariable("id") String id) {
+        return configFileService.rollback(name, id);
+    }
+
     @PostMapping(value = "/config-files/{name}/validate",
             consumes = MediaType.TEXT_PLAIN_VALUE)
     public EndpointConfigFileService.ValidationResult validateConfigFile(
@@ -164,6 +196,14 @@ public class GatewayAdminController {
             @PathVariable("name") String name,
             @RequestBody String content) {
         return configFileService.save(name, content);
+    }
+
+    @PostMapping(value = "/import/preview", consumes = MediaType.TEXT_PLAIN_VALUE)
+    public SpecImporter.ImportResult importPreview(
+            @RequestParam(name = "format", defaultValue = "auto") String format,
+            @RequestParam(name = "baseUrl", required = false) String baseUrl,
+            @RequestBody String content) {
+        return specImporter.preview(content, format, baseUrl);
     }
 
     @GetMapping("/endpoints")
@@ -287,6 +327,15 @@ public class GatewayAdminController {
         result.put("responseBody", record.responseBody());
         result.put("yaml", ReplayConfigGenerator.generate(record));
         return result;
+    }
+
+    @PostMapping("/requests/{id}/replay")
+    public RequestReplayService.ReplayResult replayRequest(
+            @PathVariable("id") long id,
+            HttpServletRequest request) {
+        String base = request.getScheme() + "://" + request.getServerName()
+                + ":" + request.getServerPort() + request.getContextPath();
+        return replayService.replay(id, base);
     }
 
     @DeleteMapping("/requests")

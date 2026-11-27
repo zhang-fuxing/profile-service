@@ -38,6 +38,9 @@ public class EndpointDefinition {
     /** 端点级访问控制；为空表示不校验。 */
     private AccessDefinition access;
 
+    /** 回放/校验时使用的响应断言；为空表示不断言。 */
+    private AssertionDefinition assertions;
+
     private RequestDefinition request = new RequestDefinition();
 
     private ResponseDefinition response = new ResponseDefinition();
@@ -123,6 +126,14 @@ public class EndpointDefinition {
 
     public void setAccess(AccessDefinition access) {
         this.access = access;
+    }
+
+    public AssertionDefinition getAssertions() {
+        return assertions;
+    }
+
+    public void setAssertions(AssertionDefinition assertions) {
+        this.assertions = assertions;
     }
 
     public RequestDefinition getRequest() {

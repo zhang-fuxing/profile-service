@@ -2,6 +2,7 @@ package com.zhangfuxing.profileservice.gateway.support;
 
 import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
 import com.zhangfuxing.profileservice.gateway.model.AccessDefinition;
+import com.zhangfuxing.profileservice.gateway.model.AssertionDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ConditionDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
@@ -149,6 +150,7 @@ public class ConfigValidator {
             errors.add(id + ": delay-ms 不能为负数");
         }
         validateAccess(id, endpoint.getAccess(), errors);
+        validateAssertions(id, endpoint.getAssertions(), errors);
 
         Set<String> pathVariables = new HashSet<>();
         Matcher variableMatcher = PATH_VARIABLE.matcher(path);
@@ -247,6 +249,33 @@ public class ConfigValidator {
         for (String ip : access.allowIps()) {
             if (ip == null || ip.isBlank()) {
                 errors.add(id + ": access.allow-ips 中存在空值");
+            }
+        }
+    }
+
+    private void validateAssertions(String id, AssertionDefinition assertions, List<String> errors) {
+        if (assertions == null) {
+            return;
+        }
+        if (!assertions.isConfigured()) {
+            errors.add(id + ": assertions 未配置任何有效断言");
+            return;
+        }
+        if (assertions.getStatus() != null
+                && (assertions.getStatus() < 100 || assertions.getStatus() > 599)) {
+            errors.add(id + ": assertions.status 必须是 100-599");
+        }
+        if (assertions.getMaxDurationMs() != null && assertions.getMaxDurationMs() < 0) {
+            errors.add(id + ": assertions.max-duration-ms 不能为负数");
+        }
+        for (String value : assertions.bodyContains()) {
+            if (value == null || value.isBlank()) {
+                errors.add(id + ": assertions.body-contains 中存在空值");
+            }
+        }
+        for (String value : assertions.bodyNotContains()) {
+            if (value == null || value.isBlank()) {
+                errors.add(id + ": assertions.body-not-contains 中存在空值");
             }
         }
     }

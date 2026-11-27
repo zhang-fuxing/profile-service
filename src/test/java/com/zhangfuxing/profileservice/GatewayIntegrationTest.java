@@ -242,11 +242,11 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(29, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(30, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         JsonNode endpoints = body.get("endpoints");
-        assertTrue(endpoints.isArray() && endpoints.size() == 29);
+        assertTrue(endpoints.isArray() && endpoints.size() == 30);
         for (JsonNode endpoint : endpoints) {
             assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
                     "每个接口都应标注来源文件，便于管理台按来源过滤");
@@ -671,6 +671,27 @@ class GatewayIntegrationTest {
         HttpResponse<String> denied = exchange("GET", "/test/secured/ip-deny", Map.of(), null);
         assertEquals(403, denied.statusCode());
         assertEquals("ACCESS_IP_FORBIDDEN", objectMapper.readTree(denied.body()).get("code").asText());
+    }
+
+    @Test
+    void replaysRecordedRequestAndEvaluatesAssertions() throws Exception {
+        assertEquals(200, exchange("GET", "/test/assert/pass", Map.of(), null).statusCode());
+
+        HttpResponse<String> list = exchange("GET",
+                "/__gateway/requests?limit=10&q=/test/assert/pass", Map.of(), null);
+        assertEquals(200, list.statusCode());
+        JsonNode items = objectMapper.readTree(list.body()).get("items");
+        assertTrue(items.size() >= 1);
+        long id = items.get(0).get("id").asLong();
+
+        HttpResponse<String> replay = exchange("POST",
+                "/__gateway/requests/" + id + "/replay", Map.of(), null);
+        assertEquals(200, replay.statusCode(), replay.body());
+        JsonNode result = objectMapper.readTree(replay.body());
+        assertTrue(result.get("ok").asBoolean(), replay.body());
+        assertEquals(200, result.get("status").asInt());
+        assertEquals(5, result.get("assertions").size());
+        assertTrue(result.get("assertions").get(0).get("passed").asBoolean());
     }
 
     private HttpResponse<byte[]> exchangeBytes(String path) throws Exception {

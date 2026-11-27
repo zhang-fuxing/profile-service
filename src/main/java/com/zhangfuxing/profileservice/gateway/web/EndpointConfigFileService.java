@@ -19,11 +19,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -124,6 +127,7 @@ public class EndpointConfigFileService {
             }
 
             byte[] original = Files.readAllBytes(target);
+            backup(target, original);
             writeAtomically(target, content.getBytes(StandardCharsets.UTF_8));
             try {
                 GatewayRegistry.Snapshot snapshot = registry.reload();
@@ -145,6 +149,114 @@ public class EndpointConfigFileService {
                     "写入配置文件失败: " + ex.getMessage());
         } finally {
             writeLock.unlock();
+        }
+    }
+
+    public List<ConfigHistoryEntry> history(String name) {
+        Path target = writableTarget(name);
+        if (target == null) {
+            return List.of();
+        }
+        Path dir = historyDir(target);
+        if (!Files.isDirectory(dir)) {
+            return List.of();
+        }
+        List<ConfigHistoryEntry> entries = new ArrayList<>();
+        try (var stream = Files.list(dir)) {
+            stream.filter(path -> path.getFileName().toString().endsWith(".yml"))
+                    .sorted(Comparator.comparing((Path path) -> path.getFileName().toString()).reversed())
+                    .forEach(path -> entries.add(historyEntry(name, path)));
+        } catch (IOException ex) {
+            throw new GatewayException(500, "CONFIG_HISTORY_READ_FAILED",
+                    "读取配置历史失败: " + ex.getMessage());
+        }
+        return entries;
+    }
+
+    public ConfigHistoryContent historyContent(String name, String id) {
+        Path target = writableTarget(name);
+        if (target == null) {
+            throw new GatewayException(404, "CONFIG_HISTORY_NOT_FOUND",
+                    "该配置文件没有可回滚的磁盘历史: " + name);
+        }
+        Path snapshot = historySnapshot(target, id);
+        if (!Files.isRegularFile(snapshot)) {
+            throw new GatewayException(404, "CONFIG_HISTORY_NOT_FOUND",
+                    "配置历史不存在: " + id);
+        }
+        try {
+            return new ConfigHistoryContent(name, id,
+                    Instant.ofEpochMilli(Files.getLastModifiedTime(snapshot).toMillis()).toString(),
+                    new String(Files.readAllBytes(snapshot), StandardCharsets.UTF_8));
+        } catch (IOException ex) {
+            throw new GatewayException(500, "CONFIG_HISTORY_READ_FAILED",
+                    "读取配置历史失败: " + ex.getMessage());
+        }
+    }
+
+    /** 回滚到指定历史版本；回滚前会把当前版本也备份一份，因此回滚本身可撤销。 */
+    public SaveResult rollback(String name, String id) {
+        ConfigHistoryContent snapshot = historyContent(name, id);
+        return save(name, snapshot.content());
+    }
+
+    private Path writableTarget(String name) {
+        return writablePath(find(name));
+    }
+
+    private void backup(Path target, byte[] original) {
+        Path dir = historyDir(target);
+        try {
+            Files.createDirectories(dir);
+            String id = Instant.now().toEpochMilli() + "-" + UUID.randomUUID().toString().substring(0, 8);
+            Files.write(dir.resolve(id + ".yml"), original);
+            prune(dir);
+        } catch (IOException ex) {
+            log.warn("写入配置历史失败，本次保存继续进行: {} -> {}", target, ex.getMessage());
+        }
+    }
+
+    private void prune(Path dir) throws IOException {
+        try (var stream = Files.list(dir)) {
+            List<Path> snapshots = stream
+                    .filter(path -> path.getFileName().toString().endsWith(".yml"))
+                    .sorted(Comparator.comparing((Path path) -> path.getFileName().toString()))
+                    .toList();
+            for (int i = 0; i < snapshots.size() - 100; i++) {
+                Files.deleteIfExists(snapshots.get(i));
+            }
+        }
+    }
+
+    private ConfigHistoryEntry historyEntry(String name, Path snapshot) {
+        try {
+            byte[] bytes = Files.readAllBytes(snapshot);
+            String id = snapshot.getFileName().toString().replaceFirst("\\.yml$", "");
+            return new ConfigHistoryEntry(id, name,
+                    Instant.ofEpochMilli(Files.getLastModifiedTime(snapshot).toMillis()).toString(),
+                    bytes.length, sha256(bytes));
+        } catch (IOException ex) {
+            throw new GatewayException(500, "CONFIG_HISTORY_READ_FAILED",
+                    "读取配置历史失败: " + ex.getMessage());
+        }
+    }
+
+    private Path historySnapshot(Path target, String id) {
+        if (id == null || !id.matches("[A-Za-z0-9-]+")) {
+            throw new GatewayException(400, "CONFIG_HISTORY_INVALID_ID", "配置历史 ID 非法: " + id);
+        }
+        return historyDir(target).resolve(id + ".yml").normalize();
+    }
+
+    private Path historyDir(Path target) {
+        return target.getParent().resolve(".config-history").resolve(target.getFileName().toString());
+    }
+
+    private String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception ex) {
+            return "";
         }
     }
 
@@ -263,5 +375,18 @@ public class EndpointConfigFileService {
                              long loadMillis,
                              List<String> warnings,
                              String message) {
+    }
+
+    public record ConfigHistoryEntry(String id,
+                                     String file,
+                                     String createdAt,
+                                     long size,
+                                     String sha256) {
+    }
+
+    public record ConfigHistoryContent(String file,
+                                       String id,
+                                       String createdAt,
+                                       String content) {
     }
 }

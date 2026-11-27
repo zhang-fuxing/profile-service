@@ -10,12 +10,14 @@
     reqRefresh: document.getElementById('req-refresh'),
     reqClear: document.getElementById('req-clear'),
     reqCopy: document.getElementById('req-copy'),
+    reqReplay: document.getElementById('req-replay'),
+    reqReplayResult: document.getElementById('req-replay-result'),
     reqCount: document.getElementById('req-count'),
     reqConfig: document.getElementById('req-config'),
     reqDetail: document.getElementById('req-detail')
   };
 
-  var state = { requests: [], reqFilter: '', yaml: '' };
+  var state = { requests: [], reqFilter: '', yaml: '', selectedId: '' };
 
   function methodBadges(methods) {
     var list = methods && methods.length ? methods : ['*'];
@@ -67,6 +69,10 @@
         '\n\n---- 回放配置 ----\n' + state.yaml;
       els.reqDetail.classList.add('show');
       els.reqCopy.hidden = false;
+      els.reqReplay.disabled = false;
+      state.selectedId = String(id);
+      els.reqReplayResult.className = 'config-result';
+      els.reqReplayResult.textContent = '';
     } catch (err) {
       ui.showError(err);
     }
@@ -93,6 +99,10 @@
       state.requests = [];
       els.reqDetail.classList.remove('show');
       els.reqCopy.hidden = true;
+      els.reqReplay.disabled = true;
+      state.selectedId = '';
+      els.reqReplayResult.className = 'config-result';
+      els.reqReplayResult.textContent = '';
       await loadRequests();
       ui.toast('请求记录已清空');
     } catch (err) {
@@ -100,8 +110,40 @@
     }
   }
 
+  async function replayRequest() {
+    if (!state.selectedId) {
+      ui.toast('请先选择一条请求');
+      return;
+    }
+    els.reqReplay.disabled = true;
+    try {
+      var result = await ui.api('/requests/' + encodeURIComponent(state.selectedId) + '/replay', {
+        method: 'POST'
+      });
+      var lines = ['重放' + (result.ok ? '通过' : '失败') + '：' + (result.message || ''),
+        '原始状态 ' + result.recordedStatus + ' → 实际 ' + result.status
+          + '，耗时 ' + result.durationMs + ' ms，Content-Type: ' + (result.contentType || '-')];
+      (result.assertions || []).forEach(function (a) {
+        lines.push((a.passed ? 'PASS ' : 'FAIL ') + a.name + ' · 期望 ' + a.expected + ' · 实际 ' + a.actual);
+      });
+      if (result.body) {
+        lines.push('响应体：' + String(result.body).slice(0, 500));
+      }
+      els.reqReplayResult.className = 'config-result show ' + (result.ok ? 'ok' : 'err');
+      els.reqReplayResult.textContent = lines.join('\n');
+      ui.toast(result.ok ? '重放通过' : '重放未通过');
+    } catch (err) {
+      ui.showError(err);
+      els.reqReplayResult.className = 'config-result show err';
+      els.reqReplayResult.textContent = err.data && err.data.message ? err.data.message : err.message;
+    } finally {
+      els.reqReplay.disabled = !state.selectedId;
+    }
+  }
+
   els.reqRefresh.addEventListener('click', loadRequests);
   els.reqClear.addEventListener('click', clearRequests);
+  els.reqReplay.addEventListener('click', replayRequest);
   els.reqSearch.addEventListener('input', function () {
     state.reqFilter = els.reqSearch.value.trim();
     loadRequests();
