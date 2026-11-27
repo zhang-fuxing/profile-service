@@ -96,6 +96,24 @@ public class EndpointConfigLoader {
     }
 
     /**
+     * 解析一段接口 YAML 文本，不落盘、不加载到注册表。供管理台编辑后的校验使用。
+     */
+    public List<EndpointDefinition> parseContent(String content, String sourceName) {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("接口配置文件为空: " + sourceName);
+        }
+        Object root = new Yaml(new SafeConstructor(new LoaderOptions())).load(content);
+        if (root == null) {
+            throw new IllegalArgumentException("接口配置文件为空: " + sourceName);
+        }
+        if (!(root instanceof java.util.Map<?, ?>)) {
+            throw new IllegalArgumentException("顶层必须是对象，并使用 endpoints 列表，例如：\nendpoints:\n  - id: demo");
+        }
+        EndpointFile file = yamlMapper.convertValue(root, EndpointFile.class);
+        return file.getEndpoints();
+    }
+
+    /**
      * 计算配置文件指纹（路径 + 修改时间 + 大小），用于热加载时判断是否需要重新解析。
      */
     public String currentFingerprint() {
@@ -160,6 +178,11 @@ public class EndpointConfigLoader {
         } catch (Exception ex) {
             return "unknown-resource";
         }
+    }
+
+    /** 管理台展示用的来源名，与 {@code sourceFile} 保持一致。 */
+    public static String sourceName(Resource resource) {
+        return safeName(resource);
     }
 
     private static void rememberSource(Map<String, String> endpointSources,

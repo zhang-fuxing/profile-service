@@ -138,15 +138,25 @@ curl -X POST 'http://localhost:3000/__gateway/endpoints/ping/enabled?enabled=tru
 curl -X POST 'http://localhost:3000/__gateway/fault?error-rate=1.0'
 curl -X POST 'http://localhost:3000/__gateway/fault?reset=true'
 
-# 管理端点
-curl 'http://localhost:3000/__gateway/endpoints'
-curl 'http://localhost:3000/__gateway/openapi.json'
-curl 'http://localhost:3000/__gateway/requests?limit=10'
-curl 'http://localhost:3000/__gateway/recording'
-curl 'http://localhost:3000/__gateway/state'
+# 管理端点（配置了 admin-token 时需携带请求头）
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/endpoints'
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/openapi.json'
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/requests?limit=10'
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/recording'
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/state'
+
+# 配置文件列表、读取、校验、写回
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/config-files'
+curl -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/config-files/demo.yml'
+curl -X POST -H 'X-Admin-Token: your-token' -H 'Content-Type: text/plain' \
+  --data-binary @endpoints/demo.yml 'http://localhost:3000/__gateway/config-files/demo.yml/validate'
+curl -X PUT -H 'X-Admin-Token: your-token' -H 'Content-Type: text/plain' \
+  --data-binary @endpoints/demo.yml 'http://localhost:3000/__gateway/config-files/demo.yml'
 ```
 
-管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签/来源文件过滤、展开入参与场景、触发重载、查看 OpenAPI；接口列表会显示每个接口来自哪个配置文件（内联配置显示为 `application.yml#gateway.endpoints`）。还可以逐个接口启停、调节全局错误率与延迟、浏览最近请求并复制回放 YAML、清空内存数据。配置了 `admin-token` 时，在页面右上角填写令牌即可，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。
+管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签/来源文件过滤、展开入参与场景、触发重载、查看 OpenAPI；接口列表会显示每个接口来自哪个配置文件（内联配置显示为 `application.yml#gateway.endpoints`）。还可以逐个接口启停、调节全局错误率与延迟、浏览最近请求并复制回放 YAML、清空内存数据。
+
+配置了 `admin-token` 时，页面会先显示登录页，输入令牌后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。控制台的「端点配置文件」区域可以查看、编辑、校验并保存 `endpoint-files` 中的磁盘 YAML，保存成功后自动热加载，失败则回滚原文件；classpath 内的配置只读。
 
 ## 配置入口
 

@@ -1,0 +1,267 @@
+package com.zhangfuxing.profileservice.gateway.web;
+
+import com.zhangfuxing.profileservice.gateway.config.EndpointConfigLoader;
+import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
+import com.zhangfuxing.profileservice.gateway.core.GatewayRegistry;
+import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
+import com.zhangfuxing.profileservice.gateway.support.ConfigValidator;
+import com.zhangfuxing.profileservice.gateway.support.GatewayException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationContext;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * 管理台端点配置文件读写：只允许操作 {@code gateway.endpoint-files} 显式匹配到的文件，
+ * 不支持任意路径输入。保存前先按「当前快照去掉目标文件 + 新内容」做整体校验，
+ * 写入后立即 reload；reload 失败则回滚原文件。
+ */
+@Component
+public class EndpointConfigFileService {
+
+    private static final Logger log = LoggerFactory.getLogger(EndpointConfigFileService.class);
+
+    private final GatewayProperties properties;
+
+    private final ApplicationContext applicationContext;
+
+    private final EndpointConfigLoader loader;
+
+    private final ConfigValidator validator;
+
+    private final GatewayRegistry registry;
+
+    private final ReentrantLock writeLock = new ReentrantLock();
+
+    public EndpointConfigFileService(GatewayProperties properties,
+                                     ApplicationContext applicationContext,
+                                     EndpointConfigLoader loader,
+                                     ConfigValidator validator,
+                                     GatewayRegistry registry) {
+        this.properties = properties;
+        this.applicationContext = applicationContext;
+        this.loader = loader;
+        this.validator = validator;
+        this.registry = registry;
+    }
+
+    public List<ConfigFileInfo> list() {
+        List<ConfigFileInfo> files = new ArrayList<>();
+        for (Resource resource : resources()) {
+            files.add(info(resource));
+        }
+        return files;
+    }
+
+    public ConfigFileContent read(String name) {
+        Resource resource = find(name);
+        try {
+            return new ConfigFileContent(
+                    EndpointConfigLoader.sourceName(resource),
+                    description(resource),
+                    writablePath(resource) != null,
+                    new String(resource.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        } catch (IOException ex) {
+            throw new GatewayException(500, "CONFIG_FILE_READ_FAILED",
+                    "读取配置文件失败: " + name + " -> " + ex.getMessage());
+        }
+    }
+
+    public ValidationResult validate(String name, String content) {
+        find(name);
+        try {
+            List<EndpointDefinition> parsed = loader.parseContent(content, name);
+            List<EndpointDefinition> combined = new ArrayList<>();
+            GatewayRegistry.Snapshot snapshot = registry.snapshot();
+            for (EndpointDefinition endpoint : snapshot.endpoints()) {
+                if (!name.equals(snapshot.endpointSources().get(endpoint.getId()))) {
+                    combined.add(endpoint);
+                }
+            }
+            combined.addAll(parsed);
+            List<String> errors = validator.validate(combined);
+            List<String> ids = new ArrayList<>();
+            for (EndpointDefinition endpoint : parsed) {
+                if (endpoint != null && endpoint.getId() != null) {
+                    ids.add(endpoint.getId());
+                }
+            }
+            return new ValidationResult(errors.isEmpty(), parsed.size(), ids, errors);
+        } catch (Exception ex) {
+            List<String> errors = List.of(message(ex));
+            return new ValidationResult(false, 0, List.of(), errors);
+        }
+    }
+
+    public SaveResult save(String name, String content) {
+        writeLock.lock();
+        try {
+            Resource resource = find(name);
+            Path target = writablePath(resource);
+            if (target == null) {
+                throw new GatewayException(409, "CONFIG_FILE_READONLY",
+                        "该配置文件不是可写磁盘文件（classpath/jar 内资源只读）: " + name);
+            }
+            ValidationResult validation = validate(name, content);
+            if (!validation.valid()) {
+                throw new GatewayException(400, "CONFIG_FILE_INVALID",
+                        "配置校验失败: " + String.join("；", validation.errors()));
+            }
+
+            byte[] original = Files.readAllBytes(target);
+            writeAtomically(target, content.getBytes(StandardCharsets.UTF_8));
+            try {
+                GatewayRegistry.Snapshot snapshot = registry.reload();
+                return new SaveResult(true, snapshot.endpoints().size(),
+                        snapshot.loadMillis(), snapshot.warnings(), "");
+            } catch (Exception ex) {
+                log.error("配置文件写入后 reload 失败，回滚 {}: {}", target, ex.getMessage());
+                writeAtomically(target, original);
+                try {
+                    registry.reload();
+                } catch (Exception rollbackEx) {
+                    log.error("回滚后 reload 仍失败: {}", rollbackEx.getMessage());
+                }
+                throw new GatewayException(500, "CONFIG_RELOAD_FAILED",
+                        "文件已回滚，reload 失败: " + ex.getMessage());
+            }
+        } catch (IOException ex) {
+            throw new GatewayException(500, "CONFIG_FILE_WRITE_FAILED",
+                    "写入配置文件失败: " + ex.getMessage());
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    private List<Resource> resources() {
+        List<Resource> resources = new ArrayList<>();
+        for (String location : properties.getEndpointFiles()) {
+            if (location == null || location.isBlank()) {
+                continue;
+            }
+            try {
+                resources.addAll(Arrays.asList(applicationContext.getResources(location.trim())));
+            } catch (IOException ex) {
+                throw new GatewayException(500, "CONFIG_FILE_RESOLVE_FAILED",
+                        "解析接口文件位置失败: " + location + " -> " + ex.getMessage());
+            }
+        }
+        resources.sort(Comparator.comparing(EndpointConfigLoader::sourceName));
+        return resources;
+    }
+
+    private Resource find(String name) {
+        List<Resource> matches = new ArrayList<>();
+        for (Resource resource : resources()) {
+            if (name.equals(EndpointConfigLoader.sourceName(resource))) {
+                matches.add(resource);
+            }
+        }
+        if (matches.isEmpty()) {
+            throw new GatewayException(404, "CONFIG_FILE_NOT_FOUND", "接口配置文件不存在: " + name);
+        }
+        if (matches.size() > 1) {
+            throw new GatewayException(409, "CONFIG_FILE_AMBIGUOUS",
+                    "存在多个同名接口配置文件，无法确定目标: " + name);
+        }
+        return matches.get(0);
+    }
+
+    private ConfigFileInfo info(Resource resource) {
+        long size = 0;
+        long lastModified = 0;
+        try {
+            size = resource.contentLength();
+            lastModified = resource.lastModified();
+        } catch (IOException ex) {
+            log.debug("读取文件元信息失败: {}", resource.getDescription());
+        }
+        return new ConfigFileInfo(
+                EndpointConfigLoader.sourceName(resource),
+                description(resource),
+                writablePath(resource) != null,
+                size,
+                lastModified <= 0 ? "" : Instant.ofEpochMilli(lastModified).toString());
+    }
+
+    private String description(Resource resource) {
+        Path path = writablePath(resource);
+        return path == null ? resource.getDescription() : path.toString();
+    }
+
+    private Path writablePath(Resource resource) {
+        if (!(resource instanceof FileSystemResource fileSystemResource)) {
+            return null;
+        }
+        try {
+            Path path = Path.of(fileSystemResource.getPath()).toAbsolutePath().normalize();
+            return Files.isRegularFile(path) && Files.isWritable(path) ? path : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private void writeAtomically(Path target, byte[] content) throws IOException {
+        Path temp = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".tmp");
+        try {
+            Files.write(temp, content);
+            try {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException ex) {
+                // Windows 下目标文件被短暂占用时原子替换可能失败，退回非原子替换；失败仍会回滚原内容。
+                log.debug("原子替换失败，退回普通替换: {} -> {}", temp, target);
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    private String message(Exception ex) {
+        String message = ex.getMessage();
+        return message == null || message.isBlank() ? ex.getClass().getSimpleName() : message;
+    }
+
+    public record ConfigFileInfo(String name,
+                                 String path,
+                                 boolean writable,
+                                 long size,
+                                 String lastModified) {
+    }
+
+    public record ConfigFileContent(String name,
+                                    String path,
+                                    boolean writable,
+                                    String content) {
+    }
+
+    public record ValidationResult(boolean valid,
+                                   int endpointCount,
+                                   List<String> endpointIds,
+                                   List<String> errors) {
+    }
+
+    public record SaveResult(boolean saved,
+                             int endpointCount,
+                             long loadMillis,
+                             List<String> warnings,
+                             String message) {
+    }
+}

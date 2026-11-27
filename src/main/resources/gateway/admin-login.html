@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>管理台登录 · Gateway</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --line: #334155;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(1200px 600px at 20% 0%, #1e3a5f 0%, var(--bg) 55%);
+    color: var(--text); font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .card {
+    width: min(420px, 100%); background: rgba(30, 41, 59, .92);
+    border: 1px solid var(--line); border-radius: 14px; padding: 30px 28px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .35);
+  }
+  h1 { font-size: 21px; margin: 0 0 8px; font-weight: 600; }
+  p.hint { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 0 0 22px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  input {
+    width: 100%; padding: 12px 14px; border-radius: 9px; border: 1px solid var(--line);
+    background: #0b1220; color: var(--text); font-size: 14px; outline: none;
+  }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 189, 248, .15); }
+  button {
+    width: 100%; margin-top: 16px; padding: 12px 14px; border: 0; border-radius: 9px;
+    background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff;
+    font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: wait; }
+  .error {
+    display: none; margin-top: 14px; padding: 10px 12px; border-radius: 8px;
+    background: rgba(248, 113, 113, .12); border: 1px solid rgba(248, 113, 113, .35);
+    color: var(--danger); font-size: 13px; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<form class="card" id="login-form" autocomplete="off">
+  <h1>Gateway 管理台</h1>
+  <p class="hint">请输入服务端 <code>gateway.admin-token</code> 配置的管理令牌。登录后会签发 HttpOnly 会话 Cookie，有效期 12 小时。</p>
+  <label for="token">管理令牌</label>
+  <input id="token" name="token" type="password" placeholder="X-Admin-Token" autofocus>
+  <button id="submit" type="submit">登录</button>
+  <div class="error" id="error"></div>
+</form>
+<script>
+  var form = document.getElementById('login-form');
+  var token = document.getElementById('token');
+  var button = document.getElementById('submit');
+  var error = document.getElementById('error');
+  var base = location.pathname.replace(/\/ui$/, '').replace(/\/+$/, '');
+
+  function showError(message) {
+    error.textContent = message || '登录失败';
+    error.style.display = 'block';
+  }
+
+  form.addEventListener('submit', async function (event) {
+    event.preventDefault();
+    error.style.display = 'none';
+    var value = token.value.trim();
+    if (!value) {
+      showError('请输入管理令牌');
+      token.focus();
+      return;
+    }
+    button.disabled = true;
+    button.textContent = '登录中…';
+    try {
+      var response = await fetch(base + '/session', {
+        method: 'POST',
+        headers: { 'X-Admin-Token': value },
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
+      if (!response.ok) {
+        var message = '登录失败（HTTP ' + response.status + '）';
+        try {
+          var body = await response.json();
+          if (body && body.message) message = body.message;
+        } catch (ignored) {}
+        showError(message);
+        return;
+      }
+      location.reload();
+    } catch (ex) {
+      showError('无法连接管理端点：' + ex.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = '登录';
+    }
+  });
+</script>
+</body>
+</html>

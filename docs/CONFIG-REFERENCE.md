@@ -13,7 +13,7 @@
 | --- | --- | --- | --- |
 | `admin-path` | string | `/__gateway` | 管理端点前缀 |
 | `admin-enabled` | bool | `true` | 是否启用管理端点 |
-| `admin-token` | string | 空 | 非空时 `/endpoints`、`/reload`、`/openapi.json` 需请求头 `X-Admin-Token`，常量时间比较；`/health` 与 `/ui` 页面不鉴权（页面本身不含数据） |
+| `admin-token` | string | 空 | 非空时所有管理 API 需请求头 `X-Admin-Token` 或登录后签发的 HttpOnly 会话 Cookie；`/`、`/ui` 未登录时返回登录页，`/health` 保持公开。为空表示开发模式不鉴权 |
 | `endpoint-files` | list | — | 接口文件位置，支持 `classpath:gateway/endpoints/*.yml`、`file:./config/*.yml` |
 | `endpoints` | list | `[]` | 直接内联的接口定义，适合临时验证 |
 | `fail-fast` | bool | `true` | 配置校验失败是否阻止启动 |
@@ -46,7 +46,10 @@
 
 | 路径 | 方法 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
-| `/`、`/ui` | GET | 否 | 管理控制台页面（清单、搜索、按来源文件过滤、重载、OpenAPI） |
+| `/`、`/ui` | GET | 是 | 管理控制台页面（接口清单、搜索、按来源文件过滤、配置文件编辑、重载、OpenAPI）；未登录时返回登录页 |
+| `/session` | GET | 否 | 当前认证状态：`{required, authenticated}` |
+| `/session` | POST | 是 | 用 `X-Admin-Token` 登录，成功后写 `GW_ADMIN_SESSION`（HttpOnly、SameSite=Strict、12 小时） |
+| `/session` | DELETE | 否 | 退出登录并清 Cookie |
 | `/endpoints` | GET | 是 | 接口清单与加载元信息；每项含 `sourceFile`（内联配置为 `application.yml#gateway.endpoints`） |
 | `/reload` | POST | 是 | 重新加载并校验配置，失败保留旧快照 |
 | `/openapi.json` | GET | 是 | OpenAPI 3.0 文档 |
@@ -60,8 +63,12 @@
 | `/requests` | DELETE | 是 | 清空录制 |
 | `/state` | GET | 是 | 各 store 的条目数与键列表 |
 | `/state` / `/state/{name}` | DELETE | 是 | 清空全部或指定 store |
+| `/config-files` | GET | 是 | 列出 `gateway.endpoint-files` 匹配到的配置文件；含 `name`、`path`、`writable`、`size`、`lastModified` |
+| `/config-files/{name}` | GET | 是 | 读取文件原文 |
+| `/config-files/{name}/validate` | POST | 是 | 请求体为 YAML 文本；按「当前配置去掉目标文件 + 新内容」整体校验，返回 `valid`、`endpointCount`、`endpointIds`、`errors` |
+| `/config-files/{name}` | PUT | 是 | 校验通过后写回并热加载；仅允许 `file:` 磁盘资源，classpath 资源返回 409 |
 
-「鉴权」指 `admin-token` 非空时校验请求头 `X-Admin-Token`。
+「鉴权」指 `admin-token` 非空时校验请求头 `X-Admin-Token` 或会话 Cookie；`admin-token` 为空时不校验。配置文件写回采用临时文件替换，reload 失败时自动恢复原内容。
 
 ## 2. 接口文件
 
