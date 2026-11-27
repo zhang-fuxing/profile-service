@@ -1,0 +1,143 @@
+---
+name: profile-service-dev
+description: "维护和扩展 profile-service（Spring Boot 配置化 HTTP mock/gateway）时使用。场景包括：新增/修改响应类型与端点 YAML、目录共享与访问控制、Thymeleaf 管理台与静态 JS、OpenAPI/Postman/HAR 导入、配置历史回滚、请求录制/回放/断言，以及排查路由、渲染、占位符、热加载和集成测试问题。"
+---
+
+# Profile Service 开发
+
+项目根默认 `H:\zhangfx\github\profile-service`，Java 17 + Spring Boot 4.x + Maven。先确认当前仓库存在 `pom.xml` 且 `artifactId=profile-service`；路径不同就用当前目录。
+
+## 必须遵守的规则
+
+1. **先读再改**：改配置字段前读 `EndpointDefinition`、`EndpointConfigLoader`、`ConfigValidator`；改响应先读 `BodyRenderer`/`ResponseRendererRegistry`；改管理台先读 `AdminPageController` 与对应模板/JS。
+2. **配置即契约**：新增 YAML 字段必须同步 model、loader（kebab-case）、validator、示例配置、文档、测试。启动期 `fail-fast`，错误配置直接让应用起不来。
+3. **动态目录路由只能用 `/**`**：`AntPathMatcher` 不支持 `{*path}` 这类捕获模式，运行时会抛 `Capturing patterns (*path) are not supported`。剩余路径由渲染器按通配符所在路径段截取。
+4. **保存配置走整体校验**：`EndpointConfigFileService.save` 用「当前快照去掉目标文件 + 新内容」校验，写盘后 `registry.reload()`，失败回滚。不要绕过它直接写 YAML。
+5. **安全边界不能省**：目录共享只允许文件系统路径，必须 `normalize`/`toRealPath` 防 `..`、绝对路径和目录外软链接；端点 `access` 在参数解析前执行；管理台令牌不进 URL。
+6. **测试要跟着端点数量走**：新增测试端点会改变 `endpointCount`，同步更新 `GatewayIntegrationTest` 与 `AdminConsoleIntegrationTest` 的断言。
+7. **只提交本次文件**：`src/main/resources/application.yml`、`endpoints/`、`src/test/java/.../AnyTest.java` 是用户本地内容，不要 stage。
+
+## 构建与测试
+
+```powershell
+$env:JAVA_HOME='D:\env\java\17'
+& "D:\env\maven\3.9.9\bin\mvn.cmd" -B -ntp -DskipTests compile
+& "D:\env\maven\3.9.9\bin\mvn.cmd" -B -ntp test
+```
+
+单测示例：
+
+```powershell
+& "D:\env\maven\3.9.9\bin\mvn.cmd" -B -ntp -Dtest=GatewayIntegrationTest test
+```
+
+需要一次跑编译、全量测试和 `git status` 时执行 `scripts/verify.ps1`。
+
+## 关键代码地图
+
+| 区域 | 入口 |
+| --- | --- |
+| 路由注册 | `gateway/web/GatewayHandlerMapping`、`RouteMatcher`、`GatewayRegistry` |
+| 请求执行链 | `GatewayEndpointExecutor`、`GatewayRequestContextFactory`、`GatewayParamResolver`、`ScenarioSelector` |
+| 渲染 | `render/BodyRenderer`、`ResponseRendererRegistry`、各 `*Renderer` |
+| 配置 | `config/EndpointConfigLoader`、`EndpointDefinition`、`ResponseDefinition`、`support/ConfigValidator` |
+| 管理台页面 | `web/AdminPageController`、`templates/gateway/pages/*.html`、`static/gateway/admin-*.js` |
+| 管理 API | `web/GatewayAdminController`；认证 `GatewayAdminAuthFilter`、`AdminAuthService` |
+| 目录共享 | `DirectoryDefinition`、`render/DirectoryRenderer`、`templates/gateway/directory.html` |
+| 访问控制 | `AccessDefinition`、`core/EndpointAccessGuard` |
+| 配置历史/导入 | `EndpointConfigFileService`、`admin/SpecImporter` |
+| 录制/回放/断言 | `RequestRecorder`、`RequestArchive`、`admin/RequestReplayService`、`admin/ResponseAssertionEvaluator` |
+
+## 请求生命周期（改执行逻辑时按这个顺序想）
+
+1. `GatewayHandlerMapping` 匹配路径、方法、Content-Type、Accept。
+2. `GatewayHandlerAdapter` 创建响应捕获 → `GatewayEndpointExecutor.execute`。
+3. Executor：接口开关 → `EndpointAccessGuard` → `GatewayRequestContextFactory` → `GatewayParamResolver` → `ScenarioSelector` → store → 写状态/头 → `BodyRenderer`。
+4. 异常统一由 `GatewayErrorWriter` 输出 `{code,message,status,path,traceId,timestamp}`。
+5. `RequestRecorder` 记录请求；记录页可重放，重放时按端点 `assertions` 校验。
+
+## 新增/修改端点配置的标准流程
+
+1. 在 `EndpointDefinition`（或嵌套 model）加字段与 getter/setter，保持 kebab-case YAML 映射。
+2. 在 `ConfigValidator` 加约束；需要整份快照的约束放 `validate`，单端点放 `validateEndpoint`。
+3. 如涉及请求处理，接入 Executor 或 Renderer 的明确位置；不要越过 `access` 和参数校验。
+4. 在 `src/test/resources/gateway/test-endpoints.yml` 加用例；必要时补测试数据文件。
+5. 更新 `src/main/resources/gateway/endpoints/example.yml` 注释示例、`docs/CONFIG-REFERENCE.md`、`README.md`。
+6. 跑全量测试；更新端点数量断言。
+7. 只 stage 相关文件并提交，提交信息用 `feat(scope): 中文摘要`。
+
+## 常用配置骨架
+
+```yaml
+endpoints:
+  - id: demo
+    path: /api/demo/{id}
+    methods: [GET]
+    produces: [application/json]
+    request:
+      params:
+        - name: id
+          in: PATH
+          required: true
+    response:
+      status: 200
+      type: json
+      json:
+        id: "${path.id}"
+        ok: true
+    access:
+      token: change-me
+    assertions:
+      status: 200
+      content-type: application/json
+      body-contains: ["\"ok\":true"]
+      max-duration-ms: 1000
+```
+
+响应体优先级：`file` > `json`/`xml` > `body`。`directory` 不能与 `file/body/json/xml` 同时配置。
+
+## 目录共享要点
+
+- 路径必须 `/**`；配置 `response.type: directory`，`directory.path` 只支持文件系统（不支持 `classpath:`）。
+- URL 无尾 `/` 先 302 补斜杠；目录有 `index-file`（默认 `index.html`）优先展示首页，否则列表。
+- 文件默认 `attachment`；`?download=false` inline，`?download=true` 强制下载，`?download=zip` 流式打包。
+- 支持单段 `Range`（206/416）、`ETag`/`Last-Modified`/304；`max-file-bytes`、`max-zip-bytes` 为 `0` 表示不限。
+- 隐藏文件直链 403；越界 403；超限 413；目录条目与 ZIP 文件数受 `max-entries` 限制。
+
+## 访问控制要点
+
+- `access` 规则是 **AND**：IP 白名单 → Basic Auth → 令牌，所有已配置项都要通过。
+- 令牌可来自 Header（默认 `X-Access-Token`）、Query、Cookie；Basic 必须成对配置。
+- IP 取 `request.getRemoteAddr()`，不信任 `X-Forwarded-For`；支持精确 IP 与 `*` 通配。
+- 失败返回 401/403，Basic 场景带 `WWW-Authenticate`；校验在参数解析之前。
+
+## 管理台约定
+
+- 三个页面：`/__gateway/ui`（接口概览）、`/__gateway/ui/requests`（请求记录/重放）、`/__gateway/ui/config`（配置编辑/历史/导入）。
+- 页面用 Thymeleaf 片段 `gateway/fragments/header`，静态资源在 `static/gateway/`；新增页面同时改 `AdminPageController` 与页头导航。
+- 页面认证：`admin-token` 非空时登录后签发 HttpOnly `GW_ADMIN_SESSION` Cookie；接口也接受 `X-Admin-Token`。
+- 配置页保存前先 `validate`，保存后刷新历史；导入只接受 OpenAPI/Postman/HAR 的 **JSON**，不支持 YAML。
+- 历史备份在配置文件同目录 `.config-history/<文件名>/`，每文件最多 100 份。
+
+## 测试与排查技巧
+
+- 集成测试用 `@SpringBootTest(webEnvironment=RANDOM_PORT)` + `HttpClient`；管理 API 测试带 `X-Admin-Token`。
+- 可写配置测试用临时目录和 `gateway.endpoint-files` 动态属性；`FileSystemResource` 才可写，classpath 只读。
+- 目录安全/隐藏/Range/ZIP 断言要覆盖真实文件；中文文件名按 RFC 5987 编码。
+- 录制页重放不会带回被打码的 `Authorization`/`Cookie`，安全端点重放会 401；这不是 bug。
+- SpEL 表达式内不能出现 `}`，否则占位符提前结束。
+- 配置保存出现 `CONFIG_RELOAD_FAILED` 时看是否新配置与当前其他文件冲突；保存服务会回滚原文件。
+- Windows 原子替换失败会退回普通替换，仍会回滚；不要因此改成非原子写。
+
+## Git 收尾
+
+- `git status --short` 确认没有误 stage 用户本地文件。
+- 只 `git add` 代码、模板、静态资源、测试、示例与文档。
+- 提交后推送 `main`；远程是 `git@github.com:zhang-fuxing/profile-service.git`。
+- 若用户要求“全部落实”，先建任务清单，按功能逐项提交，别把多个无关功能塞进一个提交。
+
+## 参考文件
+
+- `references/architecture.md`：组件、扩展点、管理 API 与数据流。
+- `references/config-and-security.md`：字段语义、校验、占位符、安全边界、常见坑。
+- `references/testing-and-git.md`：测试布局、易碎断言、Git 与提交规范。
