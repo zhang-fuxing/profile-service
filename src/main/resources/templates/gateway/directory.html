@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title th:text="${pageTitle}">共享目录</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #f6f7fb;
+            --panel: #ffffff;
+            --text: #1c2333;
+            --muted: #697386;
+            --line: #e5e8f0;
+            --brand: #3b6cf6;
+            --brand-soft: #eaf0ff;
+            --shadow: 0 10px 30px rgba(28, 35, 51, .08);
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                "Microsoft YaHei", sans-serif;
+        }
+        .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 40px; }
+        .hero {
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            padding: 22px 24px;
+            box-shadow: var(--shadow);
+        }
+        .badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 999px;
+            background: var(--brand-soft);
+            color: var(--brand);
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: .04em;
+        }
+        h1 { margin: 10px 0 4px; font-size: 24px; line-height: 1.3; }
+        .sub { margin: 0; color: var(--muted); }
+        .sub strong { color: var(--text); }
+        .path { margin: 10px 0 0; color: var(--muted); }
+        code {
+            padding: 1px 7px;
+            border-radius: 6px;
+            background: #f0f2f8;
+            color: #2f3a52;
+            font-size: 12px;
+            word-break: break-all;
+        }
+        .toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin: 16px 0 10px;
+        }
+        .crumbs { color: var(--muted); font-size: 13px; word-break: break-all; }
+        .crumbs a { color: var(--brand); text-decoration: none; }
+        .crumbs a:hover { text-decoration: underline; }
+        .crumbs .sep { padding: 0 6px; color: #b4bccb; }
+        .crumbs .current { color: var(--text); font-weight: 600; }
+        .up {
+            flex: none;
+            color: var(--brand);
+            text-decoration: none;
+            font-size: 13px;
+        }
+        .panel {
+            overflow: hidden;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+        }
+        table { width: 100%; border-collapse: collapse; }
+        thead th {
+            padding: 12px 16px;
+            background: #fbfcfe;
+            border-bottom: 1px solid var(--line);
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 600;
+            text-align: left;
+            white-space: nowrap;
+        }
+        tbody td {
+            padding: 11px 16px;
+            border-bottom: 1px solid #f0f2f7;
+            vertical-align: middle;
+        }
+        tbody tr:last-child td { border-bottom: 0; }
+        tbody tr:hover { background: #fafbff; }
+        .icon { width: 40px; padding-right: 0 !important; font-size: 17px; }
+        .name { min-width: 220px; }
+        .name a {
+            color: var(--text);
+            font-weight: 500;
+            text-decoration: none;
+            word-break: break-all;
+        }
+        .name a:hover { color: var(--brand); text-decoration: underline; }
+        .kind, .time { color: var(--muted); white-space: nowrap; }
+        .size { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .ops { text-align: right; white-space: nowrap; }
+        .btn {
+            display: inline-block;
+            margin-left: 6px;
+            padding: 3px 10px;
+            border: 1px solid var(--brand);
+            border-radius: 7px;
+            background: var(--brand);
+            color: #fff;
+            font-size: 12px;
+            text-decoration: none;
+        }
+        .btn:hover { filter: brightness(.95); }
+        .btn.ghost { background: transparent; color: var(--brand); }
+        .muted { color: #b4bccb; }
+        .empty { padding: 44px 20px; color: var(--muted); text-align: center; }
+        .alert {
+            margin: 0 0 12px;
+            padding: 10px 14px;
+            border: 1px solid #f2d58d;
+            border-radius: 10px;
+            background: #fff9e8;
+            color: #8a6200;
+            font-size: 13px;
+        }
+        footer {
+            margin-top: 16px;
+            color: var(--muted);
+            font-size: 12px;
+            text-align: center;
+        }
+        @media (max-width: 720px) {
+            .wrap { padding: 16px 12px 28px; }
+            .hero { padding: 18px; }
+            h1 { font-size: 20px; }
+            .kind, .time { display: none; }
+            thead th:nth-child(3), thead th:nth-child(5) { display: none; }
+            .name { min-width: 0; }
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #11141b;
+                --panel: #181c25;
+                --text: #e8ebf3;
+                --muted: #9aa4b8;
+                --line: #2a3040;
+                --brand-soft: #1c2a4d;
+                --shadow: none;
+            }
+            code { background: #232936; color: #d7ddeb; }
+            thead th { background: #1d222d; }
+            tbody td { border-bottom-color: #242a37; }
+            tbody tr:hover { background: #1e2431; }
+            .alert { background: #332c16; border-color: #5c4a1d; color: #f0d38a; }
+        }
+    </style>
+</head>
+<body>
+<main class="wrap">
+    <header class="hero">
+        <span class="badge">共享目录</span>
+        <h1 th:text="${endpointId}">share</h1>
+        <p class="sub">
+            共 <strong th:text="${fileCount}">0</strong> 个文件 /
+            <strong th:text="${totalSize}">0 B</strong>
+        </p>
+        <p class="path">当前位置 <code th:text="${displayPath}">/</code></p>
+    </header>
+
+    <div class="toolbar">
+        <nav class="crumbs">
+            <span th:each="crumb, iter : ${breadcrumbs}">
+                <span th:if="${iter.index > 0}" class="sep">/</span>
+                <a th:if="${crumb.href != null}" th:href="${crumb.href}" th:text="${crumb.name}">根目录</a>
+                <span th:if="${crumb.href == null}" class="current" th:text="${crumb.name}">根目录</span>
+            </span>
+        </nav>
+        <a th:if="${parentHref != null}" th:href="${parentHref}" class="up">↑ 返回上级</a>
+    </div>
+
+    <div th:if="${truncated}" class="alert">
+        目录条目超过 <span th:text="${maxEntries}">2000</span> 条，已截断显示；可调大 directory.max-entries。
+    </div>
+
+    <section class="panel">
+        <table>
+            <thead>
+            <tr>
+                <th></th>
+                <th>名称</th>
+                <th>类型</th>
+                <th>大小</th>
+                <th>修改时间</th>
+                <th style="text-align:right">操作</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="entry : ${entries}">
+                <td class="icon" th:text="${entry.icon}">📄</td>
+                <td class="name"><a th:href="${entry.href}" th:text="${entry.name}">file</a></td>
+                <td class="kind" th:text="${entry.kind}">文件</td>
+                <td class="size" th:text="${entry.size}">0 B</td>
+                <td class="time" th:text="${entry.modified}">—</td>
+                <td class="ops">
+                    <a th:if="${!entry.directory}" th:href="${entry.viewHref}" class="btn ghost">预览</a>
+                    <a th:if="${!entry.directory}" th:href="${entry.downloadHref}" class="btn">下载</a>
+                    <span th:if="${entry.directory}" class="muted">—</span>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        <div th:if="${#lists.isEmpty(entries)}" class="empty">目录为空</div>
+    </section>
+
+    <footer>
+        生成于 <span th:text="${generatedAt}">—</span> · 仅共享文件系统目录 · 越界路径与目录外软链接会被拒绝
+    </footer>
+</main>
+</body>
+</html>

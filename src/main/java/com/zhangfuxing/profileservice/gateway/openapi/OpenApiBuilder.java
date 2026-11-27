@@ -238,6 +238,10 @@ public class OpenApiBuilder {
                 schema.put("type", "string");
                 schema.put("format", "binary");
             }
+            case "directory" -> {
+                schema.put("type", "string");
+                schema.put("description", "目录列表 HTML 或目录内文件流");
+            }
             default -> {
                 // echo/redirect/empty 不声明结构
             }
@@ -267,6 +271,7 @@ public class OpenApiBuilder {
             case "xml" -> "application/xml";
             case "text" -> "text/plain";
             case "file" -> "application/octet-stream";
+            case "directory" -> "text/html";
             default -> null;
         };
     }

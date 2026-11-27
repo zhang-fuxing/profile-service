@@ -23,7 +23,7 @@
 ├────────────────────────────────────────────────────────────┤
 │ request     RequestContext / ParamResolver / Placeholder    │
 ├────────────────────────────────────────────────────────────┤
-│ render      BodyRenderer 实现（json/xml/text/file/echo/...） │
+│ render      BodyRenderer 实现（json/xml/text/file/directory/echo/...） │
 ├────────────────────────────────────────────────────────────┤
 │ support     ConfigValidator / GatewayException / ApiError    │
 ├────────────────────────────────────────────────────────────┤
@@ -128,12 +128,12 @@ String defaultContentType();   // 默认 Content-Type，可为 null
 void render(def, context, response);
 ```
 
-已注册：`json`、`xml`、`text`、`file`、`echo`、`redirect`、`empty`、`proxy`。
+已注册：`json`、`xml`、`text`、`file`、`directory`、`echo`、`redirect`、`empty`、`proxy`。
 新增类型 = 新增一个 `@Component` 实现，`ResponseRendererRegistry` 自动收录；重复 type 启动即报错。
 
 `proxy` 用 JDK `HttpClient` 发起请求，方法/请求体原样透传，只回写安全且必要的响应头；`store` 不是渲染器，它在渲染前修改上下文（`store.item` 等），因此任何响应类型都能配合使用。
 
-XML 结构渲染由 `XmlWriter` 完成，数组子元素名来自 `response.xml-item-name`（默认 `item`）；文件模板按 `file.encoding` 读写，默认 UTF-8。
+XML 结构渲染由 `XmlWriter` 完成，数组子元素名来自 `response.xml-item-name`（默认 `item`）；文件模板按 `file.encoding` 读写，默认 UTF-8。目录共享由 `DirectoryRenderer` 处理：把通配符捕获的剩余路径拼到 `directory.path` 根目录并做 `normalize`/`toRealPath` 越界校验，目录用 Thymeleaf 模板输出 HTML 列表，文件按扩展名流式输出并支持 `?download=false` 预览。
 
 `variants` 内容协商在 `ScenarioSelector` 内完成，变体只写差异，状态码/公共响应头从外层继承（`ResponseDefinitions.inherit`）。
 

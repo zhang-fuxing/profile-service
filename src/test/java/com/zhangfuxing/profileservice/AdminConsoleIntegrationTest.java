@@ -153,7 +153,7 @@ class AdminConsoleIntegrationTest {
         assertEquals(200, valid.statusCode());
         JsonNode validBody = objectMapper.readTree(valid.body());
         assertTrue(validBody.get("valid").asBoolean());
-        assertEquals(24, validBody.get("endpointCount").asInt());
+        assertEquals(25, validBody.get("endpointCount").asInt());
 
         HttpResponse<String> invalid = exchange("POST",
                 "/__gateway/config-files/test-endpoints.yml/validate",

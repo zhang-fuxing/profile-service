@@ -239,11 +239,11 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(24, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(25, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         JsonNode endpoints = body.get("endpoints");
-        assertTrue(endpoints.isArray() && endpoints.size() == 24);
+        assertTrue(endpoints.isArray() && endpoints.size() == 25);
         for (JsonNode endpoint : endpoints) {
             assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
                     "每个接口都应标注来源文件，便于管理台按来源过滤");
@@ -506,6 +506,73 @@ class GatewayIntegrationTest {
         byte[] bytes = client.send(request, HttpResponse.BodyHandlers.ofByteArray()).body();
         String expected = "你好 GBK 编码\n第二行：示例";
         assertArrayEquals(expected.getBytes(java.nio.charset.Charset.forName("GBK")), bytes);
+    }
+
+    @Test
+    void directoryListingRendersHtmlAndFiltersHiddenFiles() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/share/", Map.of(), null);
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
+        assertTrue(response.body().contains("hello.txt"));
+        assertTrue(response.body().contains("nested.txt") || response.body().contains("sub"));
+        assertTrue(response.body().contains("说明文档.txt"));
+        assertFalse(response.body().contains(".secret.txt"), "隐藏文件不应出现在列表中");
+    }
+
+    @Test
+    void directoryFileDownloadUsesAttachmentAndGuessedContentType() throws Exception {
+        HttpResponse<byte[]> response = exchangeBytes("/test/share/sub/nested.txt");
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/plain"));
+        assertTrue(response.headers().firstValue("Content-Disposition").orElse("").startsWith("attachment"));
+        assertTrue(response.headers().firstValue("Content-Disposition").orElse("").contains("nested.txt"));
+        assertEquals("nested-content-42\n", new String(response.body(), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void directoryFileCanBePreviewedInline() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/share/hello.txt?download=false", Map.of(), null);
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Disposition").orElse("").startsWith("inline"));
+        assertEquals("hello-share\n", response.body());
+    }
+
+    @Test
+    void directoryUrlRedirectsToTrailingSlash() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/share/sub", Map.of(), null);
+
+        assertEquals(302, response.statusCode());
+        assertTrue(response.headers().firstValue("Location").orElse("").endsWith("/test/share/sub/"));
+    }
+
+    @Test
+    void directoryRejectsPathTraversal() throws Exception {
+        HttpResponse<String> response = exchange("GET", "/test/share/%2e%2e/CONFIG-NOT-ALLOWED.txt", Map.of(), null);
+
+        assertEquals(403, response.statusCode());
+        assertEquals("DIRECTORY_TRAVERSAL", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void directoryFilenameSupportsChinese() throws Exception {
+        HttpResponse<String> response = exchange("GET",
+                "/test/share/%E8%AF%B4%E6%98%8E%E6%96%87%E6%A1%A3.txt", Map.of(), null);
+
+        assertEquals(200, response.statusCode());
+        assertEquals("中文文件名下载测试\n", response.body());
+        assertTrue(response.headers().firstValue("Content-Disposition").orElse("")
+                .contains("filename*=UTF-8''"));
+    }
+
+    private HttpResponse<byte[]> exchangeBytes(String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(15))
+                .GET()
+                .build();
+        return client.send(request, HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private HttpResponse<String> exchange(String method,

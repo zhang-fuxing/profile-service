@@ -2,6 +2,7 @@ package com.zhangfuxing.profileservice.gateway.support;
 
 import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
 import com.zhangfuxing.profileservice.gateway.model.ConditionDefinition;
+import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
 import com.zhangfuxing.profileservice.gateway.model.FileDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ParamDefinition;
@@ -40,7 +41,7 @@ public class ConfigValidator {
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE");
 
     private static final Set<String> RESPONSE_TYPES =
-            Set.of("json", "xml", "text", "file", "echo", "redirect", "empty", "proxy");
+            Set.of("json", "xml", "text", "file", "directory", "echo", "redirect", "empty", "proxy");
 
     private static final Set<String> STORE_OPERATIONS =
             Set.of("list", "get", "create", "update", "delete");
@@ -202,7 +203,7 @@ public class ConfigValidator {
             knownNames.add(header.trim());
         }
 
-        validateResponse(endpoint.getResponse(), id + ": response", knownNames, errors);
+        validateResponse(endpoint.getResponse(), id + ": response", path, knownNames, errors);
 
         for (ScenarioDefinition scenario : endpoint.getScenarios()) {
             if (scenario == null) {
@@ -220,13 +221,14 @@ public class ConfigValidator {
                 errors.add(label + " 的 delay-ms 不能为负数");
             }
             if (scenario.getResponse() != null) {
-                validateResponse(scenario.getResponse(), label + ".response", knownNames, errors);
+                validateResponse(scenario.getResponse(), label + ".response", path, knownNames, errors);
             }
         }
     }
 
     private void validateResponse(ResponseDefinition response,
                                   String where,
+                                  String path,
                                   Set<String> knownNames,
                                   List<String> errors) {
         if (response == null) {
@@ -264,7 +266,7 @@ public class ConfigValidator {
                     continue;
                 }
                 validateResponse(variant.getValue(),
-                        where + ".variants[" + variant.getKey() + "]", knownNames, errors);
+                        where + ".variants[" + variant.getKey() + "]", path, knownNames, errors);
             }
             return;
         }
@@ -319,6 +321,31 @@ public class ConfigValidator {
                             errors.add(label + ": 不支持的文件编码 " + file.getEncoding());
                         }
                     }
+                }
+            }
+            case "directory" -> {
+                DirectoryDefinition directory = response.getDirectory();
+                if (directory == null || isBlank(directory.getPath())) {
+                    errors.add(label + ": 需要配置 directory.path");
+                } else {
+                    checkPlaceholders(directory.getPath(), label + ".directory.path", knownNames, errors);
+                    if (directory.getPath().trim().startsWith("classpath:")) {
+                        errors.add(label + ": directory.path 只支持文件系统路径，不支持 classpath:");
+                    }
+                }
+                if (directory != null && directory.getMaxEntries() < 1) {
+                    errors.add(label + ": directory.max-entries 必须大于 0");
+                }
+                if (!path.endsWith("/**")) {
+                    errors.add(label + ": 使用 directory 响应时 path 必须以 /** 结尾，"
+                            + "才能把子路径映射到目录内文件");
+                }
+                if (response.getFile() != null) {
+                    errors.add(label + ": directory 响应不能再配置 file");
+                }
+                if (response.getJson() != null || response.getXml() != null
+                        || (response.getBody() != null && !response.getBody().isBlank())) {
+                    errors.add(label + ": directory 响应内容由目录实时生成，不能再配置 body/json/xml");
                 }
             }
             case "redirect" -> {

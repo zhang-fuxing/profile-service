@@ -386,3 +386,15 @@ endpoints:
         upper: "${spel: #query['name'].toUpperCase()}"
         vip: "${spel: #query['name'].toUpperCase().contains('VIP')}"
         traceId: "${spel: #traceId}"
+
+  - id: test-share
+    path: /test/share/**
+    methods: [GET]
+    description: 共享目录浏览与文件下载
+    response:
+      type: directory
+      directory:
+        path: ./src/test/resources/gateway/share
+        listing: true
+        download: true
+        show-hidden: false

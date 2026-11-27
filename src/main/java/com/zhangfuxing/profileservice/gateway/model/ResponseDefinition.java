@@ -19,7 +19,7 @@ public class ResponseDefinition {
     /** 状态码；不填时按类型取默认值（redirect=302，empty=204，其余=200）。 */
     private Integer status;
 
-    /** 响应体类型：json | xml | text | file | echo | redirect | empty。 */
+    /** 响应体类型：json | xml | text | file | directory | echo | redirect | empty | proxy。 */
     private String type = "json";
 
     /** 响应 Content-Type；不填时按类型/变体取默认值。 */
@@ -45,6 +45,9 @@ public class ResponseDefinition {
 
     /** 文件流响应。 */
     private FileDefinition file;
+
+    /** 目录共享响应（type=directory）。 */
+    private DirectoryDefinition directory;
 
     /** 代理透传响应（type=proxy）。 */
     private ProxyDefinition proxy;
@@ -161,6 +164,14 @@ public class ResponseDefinition {
 
     public void setFile(FileDefinition file) {
         this.file = file;
+    }
+
+    public DirectoryDefinition getDirectory() {
+        return directory;
+    }
+
+    public void setDirectory(DirectoryDefinition directory) {
+        this.directory = directory;
     }
 
     public String getLocation() {

@@ -14,7 +14,7 @@
 | 入参校验 | 必填、正则、长度、数值范围、类型转换；失败状态码可按参数配置（如缺租户头返回 401） |
 | 请求头契约 | 声明必填/可选请求头，参与校验、占位符与 OpenAPI 契约 |
 | 响应头定制 | 响应头值支持占位符，可回显租户号、链路 ID、时间戳等 |
-| 多种响应体 | JSON、XML（数组节点名可配）、文本、文件流（含模板编码可配）、原样回显、重定向、空响应 |
+| 多种响应体 | JSON、XML（数组节点名可配）、文本、文件流（含模板编码可配）、目录共享（浏览/预览/下载）、原样回显、重定向、空响应 |
 | 内容协商 | 同一路径按 `Accept` 返回 JSON 或 XML（`variants`） |
 | 场景剧本 | 按请求头/参数命中不同响应与延迟，模拟上游故障、慢接口、限流 |
 | 运行时开关 | `POST /__gateway/endpoints/{id}/enabled` 即时停用/启用接口，无需改配置或重启 |
@@ -60,7 +60,7 @@ profile-service
     │       ├── config      # 配置模型、YAML 加载、CORS
     │       ├── core        # 路由快照、匹配、场景选择、执行器、运行时开关、请求录制、内存 store
     │       ├── request     # 上下文、参数解析、占位符引擎
-    │       ├── render      # json/xml/text/file/echo/redirect/empty/proxy 渲染器
+    │       ├── render      # json/xml/text/file/directory/echo/redirect/empty/proxy 渲染器
     │       ├── web         # HandlerMapping/Adapter、trace、管理端点、错误出口、响应抓取
     │       ├── openapi     # 配置 → OpenAPI 3.0
     │       └── support     # 异常、错误体、配置校验、回放配置生成

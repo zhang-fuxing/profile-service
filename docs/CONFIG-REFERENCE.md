@@ -135,7 +135,7 @@ endpoints:
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `status` | int | 按 type | `redirect` 默认 302，`empty` 默认 204，其余 200 |
-| `type` | enum | `json` | `json` `xml` `text` `file` `echo` `redirect` `empty` `proxy` |
+| `type` | enum | `json` | `json` `xml` `text` `file` `directory` `echo` `redirect` `empty` `proxy` |
 | `content-type` | string | 按 type | 可覆盖，支持占位符 |
 | `charset` | string | `UTF-8` | 文本响应自动补 `charset` |
 | `headers` | map | `{}` | 响应头，值支持占位符；`Set-Cookie` 等可直接写 |
@@ -144,13 +144,14 @@ endpoints:
 | `xml` | object | — | 结构化 XML，见 2.3.1 |
 | `xml-item-name` | string | `item` | XML 数组使用的子元素名（全局作用于该响应内的所有数组） |
 | `file` | object | — | 文件流，见 2.4 |
+| `directory` | object | — | 目录共享，见 2.4.1 |
 | `store` | object | — | 有状态 CRUD 操作，见 2.6 |
 | `proxy` | object | — | 代理透传到上游，见 2.7 |
 | `location` | string | — | 重定向地址（`type: redirect` 必填） |
 | `pretty` | bool | `false` | JSON 是否格式化输出 |
 | `variants` | map | `{}` | 媒体类型 → 响应定义，按 `Accept` 选择 |
 
-响应体优先级：`file` > `json`/`xml` > `body`。`type` 决定由哪个渲染器输出。
+响应体优先级：`file` > `json`/`xml` > `body`。`type` 决定由哪个渲染器输出；`directory` 的响应体由目录实时生成，不能与 `body`/`json`/`xml`/`file` 同时配置。
 
 #### 2.3.1 XML 结构约定
 
@@ -176,6 +177,42 @@ xml:
 | `content-type` | string | 按扩展名 | 可覆盖 |
 | `render-template` | bool | `false` | 是否把文本文件内容当模板渲染（CSV/TXT/XML/HTML） |
 | `encoding` | string | `UTF-8` | 模板读写编码（如 `GBK`），仅在 `render-template=true` 时生效 |
+
+### 2.4.1 `directory`
+
+把一个文件系统目录挂到 HTTP 路径上，访问目录返回 HTML 文件列表，访问文件直接流式输出。路由路径必须以 `/**` 结尾，通配符匹配到的剩余路径会作为目录内相对路径。
+
+```yaml
+- id: share-files
+  path: /share/**
+  methods: [GET]
+  description: 共享目录浏览与下载
+  response:
+    type: directory
+    directory:
+      path: ./shared
+      listing: true
+      download: true
+      show-hidden: false
+```
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `path` | string | 必填 | 共享目录根路径，仅支持文件系统；支持 `./share`、`D:/share`、`file:./share`，不支持 `classpath:`；支持占位符 |
+| `listing` | bool | `true` | 是否允许目录浏览；`false` 时目录请求返回 403 |
+| `download` | bool | `true` | 直接访问文件时默认 `attachment`；`false` 时默认 `inline` |
+| `show-hidden` | bool | `false` | 是否在列表中显示 `.` 开头或带隐藏属性的文件 |
+| `max-entries` | int | `2000` | 单次列表最多展示的条目数，超出会截断并提示 |
+
+文件访问行为：
+
+- 目录 URL 没有结尾 `/` 时返回 302，补上 `/` 后再展示列表，保证列表内的相对链接正确。
+- 文件默认 `Content-Disposition: attachment`；追加 `?download=false` 可改为 `inline` 预览，`?download=true` 可强制下载。
+- `Content-Type` 按扩展名推断，文本类型会补 `charset`；中文文件名按 RFC 5987 编码。
+- 相对路径会与根目录拼接并规范化；`..` 越界、绝对路径、指向根目录外的软链接返回 403；路径不存在返回 404。
+- 目录信息实时读取，不缓存；文件按流输出，不整体读入内存。
+
+> 该响应类型没有额外鉴权，等同于把配置指定的目录开放给能访问该端口的调用方。生产环境应只绑定内网地址，并避免把含敏感信息的目录配置为共享根。
 
 ### 2.5 `scenario`
 
@@ -310,11 +347,11 @@ response:
 - 同一路径 + 方法重叠视为冲突（`{id}` 与 `{profileId}` 归一化后比较）
 - `PATH` 参数必须出现在 path 模板中；参数重复声明
 - 正则、日期格式可编译；`min-length ≤ max-length`、`min ≤ max`
-- 响应体与类型匹配：`json`/`xml` 需有 `json`/`xml`/`body`，`file` 需 `file.path`，`redirect` 需 `location`
+- 响应体与类型匹配：`json`/`xml` 需有 `json`/`xml`/`body`，`file` 需 `file.path`，`directory` 需 `directory.path` 且 path 以 `/**` 结尾，`redirect` 需 `location`
 - XML 顶层单键、元素名合法；`xml-item-name` 合法
 - 场景必须有 `when`
 - `store` 必须有 `name` 与合法 `operation`；`proxy` 必须有 `base-url`
-- `file.encoding` 必须是 JVM 支持的字符集
+- `file.encoding` 必须是 JVM 支持的字符集；`directory.max-entries` 必须大于 0
 - 占位符：括号配对、命名空间合法、未声明参数名报错；`fake:` 只接受 name/phone/id-card/date；`spel:` 表达式可解析
 - 条件至少有一个判定字段
 
@@ -326,7 +363,7 @@ response:
 2. **可选查询参数**：直接 `${query.x}` 是安全的（声明过就返回空串）；未声明的键请用 `${query.x:-}`，否则严格模式 500。
 3. **JSON 模板转义**：`body` 模板里手工拼 JSON 时，字符串值要自行转义；优先用结构化 `json`。
 4. **XML 数组**：默认 `<item>`，可用 `response.xml-item-name` 改成 `<record>` 等；该名称作用于本响应内所有数组。
-5. **文件路径**：`file:` 前缀既可读 classpath 也可读磁盘；配置等同代码，必须评审。
+5. **文件路径**：`file:` 前缀既可读 classpath 也可读磁盘；配置等同代码，必须评审。`directory` 只支持文件系统目录，且路由必须以 `/**` 结尾，否则子文件无法被定位。
 6. **管理端点**：生产环境配置 `admin-token` 或 `admin-enabled: false`。
 7. **multipart**：字段和文件会读入内存，受 `max-body-bytes` 限制；同名文件只保留第一个，原始报文不会整体记录，录制里只写字段名和文件元信息。
 8. **完整录制的代价**：`full-capture`/`persist-enabled` 会缓存完整响应体，文件下载类接口可能占用大量内存；同时落盘内容含真实请求体，目录要按敏感数据管理，`DELETE /requests` 不会删除已落盘文件。
