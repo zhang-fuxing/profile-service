@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<body>
+<header th:fragment="header(active)">
+  <h1>配置化接口服务 · 管理控制台</h1>
+  <nav class="nav">
+    <a th:href="@{${endpointsUrl}}" th:classappend="${active == 'endpoints'} ? 'active' : ''">接口概览</a>
+    <a th:href="@{${requestsUrl}}" th:classappend="${active == 'requests'} ? 'active' : ''">请求记录</a>
+    <a th:href="@{${configUrl}}" th:classappend="${active == 'config'} ? 'active' : ''">配置文件</a>
+  </nav>
+  <span id="health" class="pill"><span class="dot"></span><span id="health-text">检查中…</span></span>
+  <span class="spacer"></span>
+  <label class="token">
+    <span class="hint">管理令牌</span>
+    <input id="token" type="password" autocomplete="off" placeholder="X-Admin-Token">
+  </label>
+  <button id="logout" class="ghost" type="button">退出登录</button>
+</header>
+</body>
+</html>

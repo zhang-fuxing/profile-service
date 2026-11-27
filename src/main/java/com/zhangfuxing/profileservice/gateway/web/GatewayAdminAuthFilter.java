@@ -55,8 +55,9 @@ public class GatewayAdminAuthFilter extends OncePerRequestFilter {
                 ? "" : path.substring(adminPath.length());
 
         if (relative.isEmpty() || relative.equals("/")
-                || relative.equals("/ui") || relative.equals("/login")
-                || relative.equals("/session") || relative.equals("/health")) {
+                || relative.equals("/login") || relative.equals("/session")
+                || relative.equals("/health")
+                || relative.equals("/ui") || relative.startsWith("/ui/")) {
             filterChain.doFilter(request, response);
             return;
         }

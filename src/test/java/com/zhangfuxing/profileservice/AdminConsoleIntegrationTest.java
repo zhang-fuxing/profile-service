@@ -40,6 +40,41 @@ class AdminConsoleIntegrationTest {
             .build();
 
     @Test
+    void splitPagesAndStaticAssetsAreServed() throws Exception {
+        HttpResponse<String> endpoints = exchange("GET", "/__gateway/ui",
+                Map.of("X-Admin-Token", "test-admin-token"), null);
+        assertEquals(200, endpoints.statusCode());
+        assertTrue(endpoints.body().contains("/__gateway/ui/requests"));
+        assertTrue(endpoints.body().contains("/__gateway/ui/config"));
+        assertTrue(endpoints.body().contains("admin-endpoints.js"));
+
+        HttpResponse<String> requests = exchange("GET", "/__gateway/ui/requests",
+                Map.of("X-Admin-Token", "test-admin-token"), null);
+        assertEquals(200, requests.statusCode());
+        assertTrue(requests.body().contains("req-search"));
+        assertTrue(requests.body().contains("请求记录"));
+
+        HttpResponse<String> config = exchange("GET", "/__gateway/ui/config",
+                Map.of("X-Admin-Token", "test-admin-token"), null);
+        assertEquals(200, config.statusCode());
+        assertTrue(config.body().contains("config-editor"));
+        assertTrue(config.body().contains("端点配置文件"));
+
+        HttpResponse<String> css = exchange("GET", "/gateway/admin.css", Map.of(), null);
+        assertEquals(200, css.statusCode());
+        assertTrue(css.headers().firstValue("Content-Type").orElse("").startsWith("text/css"));
+
+        HttpResponse<String> script = exchange("GET", "/gateway/admin-common.js", Map.of(), null);
+        assertEquals(200, script.statusCode());
+        assertTrue(script.headers().firstValue("Content-Type").orElse("").contains("javascript"));
+
+        HttpResponse<String> login = exchange("GET", "/__gateway/ui/requests", Map.of(), null);
+        assertEquals(200, login.statusCode());
+        assertTrue(login.body().contains("管理令牌"));
+        assertFalse(login.body().contains("req-search"));
+    }
+
+    @Test
     void adminApiRequiresToken() throws Exception {
         HttpResponse<String> unauthorized = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(401, unauthorized.statusCode());

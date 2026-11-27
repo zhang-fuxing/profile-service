@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>请求记录 · 管理控制台</title>
+  <link rel="stylesheet" th:href="@{/gateway/admin.css}">
+</head>
+<body th:attr="data-admin-path=${adminBase}">
+<div th:replace="~{gateway/fragments/header :: header('requests')}"></div>
+<main>
+  <div id="banner" class="banner"></div>
+
+  <div class="section-head">
+    <h2>请求记录</h2>
+    <input id="req-search" type="search" placeholder="按路径或接口 id 过滤…">
+    <button id="req-refresh">刷新记录</button>
+    <button id="req-clear" title="只清空内存缓冲，不删除已落盘文件">清空记录</button>
+    <button id="req-copy" hidden>复制 YAML</button>
+    <span id="req-count" class="hint"></span>
+    <span id="req-config" class="hint"></span>
+  </div>
+  <div class="hint" style="margin-bottom:10px">查看最近请求；点击任意行展开请求头、请求体、响应与回放 YAML。</div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:72px">时间</th>
+        <th style="width:78px">方法</th>
+        <th>路径</th>
+        <th style="width:80px">状态</th>
+        <th style="width:80px">耗时</th>
+        <th style="width:180px">命中接口</th>
+        <th>响应预览</th>
+      </tr>
+    </thead>
+    <tbody id="req-rows"></tbody>
+  </table>
+  <div id="req-detail"></div>
+</main>
+
+<div id="toast"></div>
+<script th:src="@{/gateway/admin-common.js}"></script>
+<script th:src="@{/gateway/admin-requests.js}"></script>
+</body>
+</html>

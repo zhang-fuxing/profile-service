@@ -157,9 +157,9 @@ public class CsvRenderer implements BodyRenderer {
 
 - 统一放在 `GatewayAdminController`，路径挂在 `${gateway.admin-path}` 下。
 - `@RequestParam` / `@PathVariable` **一律写显式 `name`**：本项目未强制 `-parameters` 编译，靠参数名推断会在运行期绑不到值（曾导致故障注入参数恒为 0）。
-- 必须实现 `requireAdmin`（写操作）或明确只读。
+- 鉴权统一交给 `GatewayAdminAuthFilter`（请求头令牌或会话 Cookie），控制器方法不要重复校验；`/health`、登录和页面路由按过滤器白名单处理。
 - 返回结构保持 `Map<String,Object>` + 明确字段名，避免直接返回内部模型（防止后续字段变更破坏调用方）。
-- 控制台页面是 `src/main/resources/gateway/admin-console.html` 单文件（无 CDN、无构建步骤）；新增管理接口时同步更新页面的调用与展示，页面本身不放敏感数据。
+- 管理台页面使用 Thymeleaf：`src/main/resources/templates/gateway/pages/*.html`，共用页头在 `templates/gateway/fragments/header.html`，样式与脚本在 `src/main/resources/static/gateway/`。新增管理接口时同步更新对应页面的调用与展示，页面本身不放敏感数据。
 
 ### 7.5 替换配置来源（Nacos/DB）
 

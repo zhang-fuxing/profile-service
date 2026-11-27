@@ -46,7 +46,9 @@
 
 | 路径 | 方法 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
-| `/`、`/ui` | GET | 是 | 管理控制台页面（接口清单、搜索、按来源文件过滤、配置文件编辑、重载、OpenAPI）；未登录时返回登录页 |
+| `/`、`/ui` | GET | 是 | 接口概览页（Thymeleaf）：接口清单、搜索、来源过滤、重载、OpenAPI、故障注入；未登录时返回登录页 |
+| `/ui/requests` | GET | 是 | 请求记录页：列表、详情、回放 YAML |
+| `/ui/config` | GET | 是 | 配置文件页：查看、编辑、校验、保存 |
 | `/session` | GET | 否 | 当前认证状态：`{required, authenticated}` |
 | `/session` | POST | 是 | 用 `X-Admin-Token` 登录，成功后写 `GW_ADMIN_SESSION`（HttpOnly、SameSite=Strict、12 小时） |
 | `/session` | DELETE | 否 | 退出登录并清 Cookie |

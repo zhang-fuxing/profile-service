@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>配置文件 · 管理控制台</title>
+  <link rel="stylesheet" th:href="@{/gateway/admin.css}">
+</head>
+<body th:attr="data-admin-path=${adminBase}">
+<div th:replace="~{gateway/fragments/header :: header('config')}"></div>
+<main>
+  <div id="banner" class="banner"></div>
+
+  <div class="section-head">
+    <h2>端点配置文件</h2>
+    <select id="config-file" title="选择 gateway.endpoint-files 中的配置文件">
+      <option value="">加载中…</option>
+    </select>
+    <button id="config-refresh">刷新文件</button>
+    <button id="config-validate">校验内容</button>
+    <button id="config-save" class="primary">校验并保存</button>
+    <span id="config-path" class="hint"></span>
+  </div>
+  <div class="hint" style="margin-bottom:10px">
+    保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，覆盖接口 id、路由冲突与占位符等规则；保存成功后自动重载，失败则回滚原文件。classpath 内资源只读。
+  </div>
+  <textarea id="config-editor" class="config-editor" spellcheck="false" placeholder="选择配置文件后加载内容…"></textarea>
+  <div id="config-result" class="config-result"></div>
+</main>
+
+<div id="toast"></div>
+<script th:src="@{/gateway/admin-common.js}"></script>
+<script th:src="@{/gateway/admin-config.js}"></script>
+</body>
+</html>

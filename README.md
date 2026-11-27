@@ -154,9 +154,13 @@ curl -X PUT -H 'X-Admin-Token: your-token' -H 'Content-Type: text/plain' \
   --data-binary @endpoints/demo.yml 'http://localhost:3000/__gateway/config-files/demo.yml'
 ```
 
-管理控制台是内置的单文件页面，浏览器直接打开 `http://localhost:3000/__gateway/ui`（或 `http://localhost:3000/__gateway`）：可查看接口清单、按路径/标签/来源文件过滤、展开入参与场景、触发重载、查看 OpenAPI；接口列表会显示每个接口来自哪个配置文件（内联配置显示为 `application.yml#gateway.endpoints`）。还可以逐个接口启停、调节全局错误率与延迟、浏览最近请求并复制回放 YAML、清空内存数据。
+管理控制台使用 Thymeleaf 渲染，按功能拆成三个页面：
 
-配置了 `admin-token` 时，页面会先显示登录页，输入令牌后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。控制台的「端点配置文件」区域可以查看、编辑、校验并保存 `endpoint-files` 中的磁盘 YAML，保存成功后自动热加载，失败则回滚原文件；classpath 内的配置只读。
+- `http://localhost:3000/__gateway/ui`：接口概览、搜索/来源过滤、重载、OpenAPI、故障注入与内存数据清理。
+- `http://localhost:3000/__gateway/ui/requests`：请求记录、详情与回放 YAML。
+- `http://localhost:3000/__gateway/ui/config`：端点配置文件查看、编辑、校验与保存。
+
+配置了 `admin-token` 时，页面会先显示登录页，输入令牌后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。配置文件保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，保存成功后自动热加载，失败则回滚原文件；classpath 内的配置只读。
 
 ## 配置入口
 

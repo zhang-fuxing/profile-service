@@ -17,7 +17,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
@@ -33,9 +32,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -56,10 +52,6 @@ public class GatewayAdminController {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayAdminController.class);
 
-    private static final String CONSOLE_RESOURCE = "gateway/admin-console.html";
-
-    private static final String LOGIN_RESOURCE = "gateway/admin-login.html";
-
     private final AdminAuthService authService;
 
     private final EndpointConfigFileService configFileService;
@@ -77,10 +69,6 @@ public class GatewayAdminController {
     private final RequestArchive requestArchive;
 
     private final StateStore stateStore;
-
-    private final String consoleHtml;
-
-    private final String loginHtml;
 
     public GatewayAdminController(AdminAuthService authService,
                                   EndpointConfigFileService configFileService,
@@ -100,28 +88,6 @@ public class GatewayAdminController {
         this.requestRecorder = requestRecorder;
         this.requestArchive = requestArchive;
         this.stateStore = stateStore;
-        this.consoleHtml = readConsole(CONSOLE_RESOURCE);
-        this.loginHtml = readConsole(LOGIN_RESOURCE);
-    }
-
-    /**
-     * 管理控制台页面。配置了 {@code admin-token} 且未登录时返回登录页；
-     * 登录成功后由会话 Cookie 或请求头令牌放行。页面本身不含业务数据。
-     * 同时挂在管理前缀根路径上，直接访问 {@code /__gateway} 即可打开。
-     */
-    @GetMapping(value = {"", "/", "/ui"}, produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> console(HttpServletRequest request) {
-        if (authService.required() && !authService.isAuthenticated(request)) {
-            return html(loginHtml);
-        }
-        return html(consoleHtml);
-    }
-
-    private ResponseEntity<String> html(String body) {
-        return ResponseEntity.ok()
-                .contentType(new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8))
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(body);
     }
 
     @GetMapping("/session")
@@ -256,14 +222,6 @@ public class GatewayAdminController {
         result.put("uptimeSeconds", Duration.between(registry.startedAt(), Instant.now()).toSeconds());
         result.put("loadedAt", snapshot.loadedAt() == null ? "" : snapshot.loadedAt().toString());
         return result;
-    }
-
-    private String readConsole(String resource) {
-        try (InputStream in = new ClassPathResource(resource).getInputStream()) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            throw new IllegalStateException("管理控制台页面缺失: " + resource, ex);
-        }
     }
 
     @GetMapping("/requests")
