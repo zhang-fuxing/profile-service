@@ -430,6 +430,20 @@ endpoints:
           password: demo-secret
           session-ttl-minutes: 30
 
+  - id: test-share-capped
+    path: /test/share-capped/**
+    methods: [GET, POST]
+    description: 限制单文件大小的共享目录（流式上传限额）
+    response:
+      type: directory
+      directory:
+        path: ./target/test-share-capped
+        listing: true
+        download: true
+        upload: true
+        max-upload-bytes: 1048576
+        overwrite: false
+
   - id: test-secured-token
     path: /test/secured/token
     methods: [GET]

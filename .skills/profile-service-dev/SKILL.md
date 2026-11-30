@@ -44,7 +44,7 @@ $env:JAVA_HOME='D:\env\java\17'
 | 管理台页面 | `web/AdminPageController`、`templates/gateway/pages/*.html`、`static/gateway/admin-*.js` |
 | 管理 API | `web/GatewayAdminController`；认证 `GatewayAdminAuthFilter`、`AdminAuthService` |
 | 目录共享 | `DirectoryDefinition`、`render/DirectoryRenderer`、`render/DirectoryAuthService`、`templates/gateway/directory.html`、`directory-login.html` |
-| 目录写操作 | `DirectoryRenderer.handleWrite`（上传/新建目录） + `static/gateway/directory.js` |
+| 目录写操作 | `DirectoryRenderer.handleWrite`（上传/新建目录） + `static/gateway/directory.js`；大文件走 `DirectoryUploadRequest` + `storeStreamedFile` 流式落盘 |
 | 访问控制 | `AccessDefinition`、`core/EndpointAccessGuard` |
 | 配置历史/导入 | `EndpointConfigFileService`、`admin/SpecImporter` |
 | 录制/回放/断言 | `RequestRecorder`、`RequestArchive`、`admin/RequestReplayService`、`admin/ResponseAssertionEvaluator` |
@@ -105,6 +105,7 @@ endpoints:
 - 支持单段 `Range`（206/416）、`ETag`/`Last-Modified`/304；`max-file-bytes`、`max-zip-bytes` 为 `0` 表示不限。
 - 隐藏文件直链 403；越界 403；超限 413；目录条目与 ZIP 文件数受 `max-entries` 限制。
 - 写操作：`upload`/`mkdir` 打开后路由 `methods` 必须含 `POST`；multipart 不带 `action` 默认按上传，`action=mkdir&name=...` 建目录，成功 303 回列表。
+- 页面上传走流式通道：`POST ?action=upload&filename=xxx`，body 就是文件字节。`DirectoryUploadRequest.isStreaming()` 命中时 `GatewayRequestContextFactory` **不读 body**（只记一条摘要），由 `DirectoryRenderer.storeStreamedFile` 写同目录临时文件再 move；因此大文件不受 `gateway.max-body-bytes` 限制，只受 `directory.max-upload-bytes`（0 不限，`SizeLimitedInputStream` 边读边计数，超限删临时文件并 413）。改这块时别再改成 `readAllBytes`/`getParts()`，否则大文件必然 OOM 或被 2 MB 挡掉。
 - 新建目录支持多级：`name=a/b/c` 按 `/`（或 `\`）拆段、逐段 `validateName`，已存在目录复用（幂等），段是文件 → 409，层级上限 `MAX_DIRECTORY_DEPTH=32`；`ensureInsideRoot` 用 `toRealPath` 防止复用软链接段穿越根目录。
 - 上传名称会去掉浏览器带的目录前缀，再拒绝分隔符/保留名/隐藏前缀；软链接目标一律 403。
 - 上传区是 `#upload-dialog` 里的 dropzone（`#upload-dropzone`）：工具栏按钮打开，点击选择、拖拽、`Ctrl+V` 粘贴都汇入前端队列（`#upload-queue`），可逐个移除，再按 `data-max-upload-bytes` 预校验；提交仍是一个文件一个请求。前端命名/过滤只是体验优化，服务端校验不变。

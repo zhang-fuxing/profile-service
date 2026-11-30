@@ -226,7 +226,7 @@ endpoints:
   #       max-zip-bytes: 0
   #       upload: true              # 允许上传文件
   #       mkdir: true               # 允许新建目录
-  #       max-upload-bytes: 10485760
+  #       max-upload-bytes: 10485760  # 单文件上限，0 = 不限；列表页上传走流式通道，不受 gateway.max-body-bytes 限制
   #       overwrite: false          # 同名文件默认 409，改为 true 才覆盖
   #       auth:                     # 不配置即公开；密码由浏览器 RSA 加密后提交
   #         username: demo

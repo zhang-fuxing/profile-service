@@ -241,6 +241,19 @@
         }
     }
 
+    function errorOf(response) {
+        return response.text().then(function (text) {
+            var message = '操作失败（HTTP ' + response.status + '）';
+            try {
+                var data = JSON.parse(text);
+                message = data.message || data.code || message;
+            } catch (ignored) {
+                // 非 JSON 错误体时保留状态码提示
+            }
+            throw new Error(message);
+        });
+    }
+
     function postForm(body) {
         return window.fetch(actionUrl, {
             method: 'POST',
@@ -248,19 +261,30 @@
             credentials: 'same-origin',
             redirect: 'follow'
         }).then(function (response) {
-            if (response.ok) {
-                return null;
+            return response.ok ? null : errorOf(response);
+        });
+    }
+
+    /**
+     * 上传走原始字节流（?action=upload&filename=...，body 就是文件），
+     * 服务端边收边写盘，不再受 gateway.max-body-bytes 限制，大文件也能传。
+     */
+    function postFile(item) {
+        var separator = actionUrl.indexOf('?') >= 0 ? '&' : '?';
+        var url = actionUrl + separator + 'action=upload&filename=' + encodeURIComponent(item.name);
+        return window.fetch(url, {
+            method: 'POST',
+            body: item.file,
+            credentials: 'same-origin',
+            redirect: 'follow'
+        }).then(function (response) {
+            return response.ok ? null : errorOf(response);
+        }).catch(function (error) {
+            if (error instanceof TypeError) {
+                throw new Error('连接被中断：' + item.name
+                        + ' 可能超过服务端上限，或被反向代理拦截（nginx 需调整 client_max_body_size）');
             }
-            return response.text().then(function (text) {
-                var message = '操作失败（HTTP ' + response.status + '）';
-                try {
-                    var data = JSON.parse(text);
-                    message = data.message || data.code || message;
-                } catch (ignored) {
-                    // 非 JSON 错误体时保留状态码提示
-                }
-                throw new Error(message);
-            });
+            throw error;
         });
     }
 
@@ -281,10 +305,7 @@
                 if (progressLabel) {
                     progressLabel.textContent = '正在上传 ' + (done + 1) + '/' + total + '：' + item.name;
                 }
-                var data = new FormData();
-                data.append('action', 'upload');
-                data.append('file', item.file, item.name);
-                return postForm(data).then(function () {
+                return postFile(item).then(function () {
                     done++;
                 });
             });

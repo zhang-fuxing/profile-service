@@ -52,7 +52,13 @@ public class GatewayRequestContextFactory {
                 ? mediaType.getCharset() : StandardCharsets.UTF_8;
 
         byte[] rawBody = null;
-        if (multipart) {
+        boolean streamingUpload = DirectoryUploadRequest.isStreaming(endpoint, request);
+        if (streamingUpload) {
+            // 目录上传的请求体留给 DirectoryRenderer 流式落盘，这里只记一条摘要，避免读进内存
+            String summary = "[directory upload] filename=" + DirectoryUploadRequest.filename(request)
+                    + ", content-length=" + request.getContentLengthLong();
+            request.setAttribute(GatewayAttributes.REQUEST_BODY, summary.getBytes(StandardCharsets.UTF_8));
+        } else if (multipart) {
             MultipartData data = parseMultipart(request, charset);
             formParams = data.fields();
             files = data.files();
@@ -73,7 +79,8 @@ public class GatewayRequestContextFactory {
             }
         }
 
-        if (endpoint.getRequest().isBodyRequired()
+        if (!streamingUpload
+                && endpoint.getRequest().isBodyRequired()
                 && (rawBody == null || rawBody.length == 0)
                 && formParams.isEmpty()
                 && !multipartContent) {

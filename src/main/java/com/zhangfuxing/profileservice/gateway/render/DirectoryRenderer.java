@@ -3,6 +3,7 @@ package com.zhangfuxing.profileservice.gateway.render;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryAuthDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ResponseDefinition;
+import com.zhangfuxing.profileservice.gateway.request.DirectoryUploadRequest;
 import com.zhangfuxing.profileservice.gateway.request.GatewayRequestContext;
 import com.zhangfuxing.profileservice.gateway.request.PlaceholderResolver;
 import com.zhangfuxing.profileservice.gateway.request.UploadedFile;
@@ -15,6 +16,7 @@ import org.springframework.web.util.UriUtils;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -30,6 +32,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.StandardCopyOption;
 import java.text.Collator;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -284,6 +287,10 @@ public class DirectoryRenderer implements BodyRenderer {
         if (!directory.isUpload()) {
             throw new GatewayException(403, "DIRECTORY_UPLOAD_DISABLED", "该共享目录不允许上传文件");
         }
+        if (DirectoryUploadRequest.isStreaming(context.endpoint(), context.request())) {
+            storeStreamedFile(directory, root, dir, context.request());
+            return;
+        }
         Map<String, UploadedFile> files = context.files();
         if (files.isEmpty()) {
             throw new GatewayException(400, "DIRECTORY_UPLOAD_EMPTY",
@@ -291,6 +298,103 @@ public class DirectoryRenderer implements BodyRenderer {
         }
         for (UploadedFile file : files.values()) {
             storeUploadedFile(directory, root, dir, file);
+        }
+    }
+
+    /**
+     * 流式上传：请求体就是文件字节，直接写到同目录的临时文件再改名，
+     * 不经过内存与 multipart 解析，所以只受 {@code directory.max-upload-bytes} 约束。
+     */
+    private void storeStreamedFile(DirectoryDefinition directory,
+                                   Path root,
+                                   Path dir,
+                                   HttpServletRequest request) throws IOException {
+        String name = safeName(directory, DirectoryUploadRequest.filename(request), true);
+        long limit = directory.getMaxUploadBytes();
+        long declared = request.getContentLengthLong();
+        if (limit > 0 && declared > limit) {
+            throw new GatewayException(413, "DIRECTORY_UPLOAD_TOO_LARGE",
+                    "文件 " + name + " 超过上传上限 " + formatSize(limit));
+        }
+        Path dest = writableTarget(root, dir, name);
+        boolean exists = Files.exists(dest, LinkOption.NOFOLLOW_LINKS);
+        if (exists) {
+            if (Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) {
+                throw new GatewayException(409, "DIRECTORY_NAME_CONFLICT", "同名目录已存在: " + name);
+            }
+            if (!directory.isOverwrite()) {
+                throw new GatewayException(409, "DIRECTORY_FILE_EXISTS",
+                        "文件已存在: " + name + "（需要覆盖请配置 directory.overwrite=true）");
+            }
+        }
+        Path temp = Files.createTempFile(dir, ".upload-", ".tmp");
+        try {
+            try (InputStream in = new SizeLimitedInputStream(
+                    request.getInputStream(), limit, name, formatSize(limit))) {
+                Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+            }
+            try {
+                if (exists) {
+                    Files.move(temp, dest, StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.move(temp, dest);
+                }
+            } catch (FileAlreadyExistsException ex) {
+                throw new GatewayException(409, "DIRECTORY_FILE_EXISTS", "文件已存在: " + name);
+            } catch (IOException ex) {
+                throw new GatewayException(500, "DIRECTORY_WRITE_FAILED",
+                        "写入文件失败: " + name + "（" + ex.getMessage() + "）", ex);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    /** 读流时累计字节数，超过上限立刻中断，避免超大文件把磁盘写满。 */
+    private static final class SizeLimitedInputStream extends FilterInputStream {
+
+        private final long limit;
+
+        private final String name;
+
+        private final String limitLabel;
+
+        private long count;
+
+        private SizeLimitedInputStream(InputStream in, long limit, String name, String limitLabel) {
+            super(in);
+            this.limit = limit;
+            this.name = name;
+            this.limitLabel = limitLabel;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = super.read();
+            if (value >= 0) {
+                count(1);
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int read = super.read(buffer, offset, length);
+            if (read > 0) {
+                count(read);
+            }
+            return read;
+        }
+
+        private void count(int size) {
+            if (limit <= 0) {
+                return;
+            }
+            count += size;
+            if (count > limit) {
+                throw new GatewayException(413, "DIRECTORY_UPLOAD_TOO_LARGE",
+                        "文件 " + name + " 超过上传上限 " + limitLabel);
+            }
         }
     }
 

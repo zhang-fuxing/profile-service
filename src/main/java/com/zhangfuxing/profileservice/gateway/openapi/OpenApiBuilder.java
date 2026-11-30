@@ -226,6 +226,10 @@ public class OpenApiBuilder {
         extensions.put("zip", directory.isZip());
         extensions.put("authRequired", directory.isAuthConfigured());
         extensions.put("maxUploadBytes", directory.getMaxUploadBytes());
+        if (directory.isUpload()) {
+            extensions.put("uploadStream", "POST ?action=upload&filename=<文件名>，请求体为文件字节；"
+                    + "流式落盘，不受 gateway.max-body-bytes 限制，只受 maxUploadBytes 约束");
+        }
         operation.put("x-directory", extensions);
 
         if (directory.isUpload() || directory.isMkdir()) {

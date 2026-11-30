@@ -83,6 +83,8 @@ response:
 - 隐藏文件直链 403；`..`/绝对路径/目录外软链接 403；超过 `max-file-bytes`/`max-zip-bytes` 413。
 - `max-entries` 同时限制列表和 ZIP 文件数。
 - 写操作都是 POST：multipart（不带 `action` 默认按上传）/ `action=upload` / `action=mkdir&name=...` / `action=logout`；成功 303 回列表。名称会去掉浏览器路径前缀，再拒绝分隔符、Windows 保留名、隐藏前缀（`show-hidden=false`）。
+- 页面上传是流式通道：`?action=upload&filename=xxx` + 原始字节 body，`GatewayRequestContextFactory` 跳过读 body，渲染器写临时文件再 move；不受 `gateway.max-body-bytes`（默认 2 MB），只受 `directory.max-upload-bytes`。multipart 路径仍保留但受 `max-body-bytes`，超过容器会提前断连（浏览器表现为 Failed to fetch）。
+- 反向代理要同步放开：nginx 默认 `client_max_body_size 1m`，不调大会在代理层就断连接。
 - 新建目录 `name` 支持多级（`a/b/c`，`\` 同样按分隔符）：拆段后逐段校验，已存在目录复用、段命中文件 409、层级 ≤32；复用已存在目录时用 `toRealPath` 确认仍在共享根内，防软链接穿越。
 - 列表页只在工具栏放「上传文件」「新建目录」两个按钮，点开才是 `<dialog>`：上传弹窗内是 dropzone（点击 / 拖拽 / `Ctrl+V` 粘贴都进同一队列，粘贴截图按 `paste-yyyyMMdd-HHmmss.png` 命名），新建目录弹窗支持多级写法。前端不新增端点，提交仍是一个文件一个请求。
 - 登录页由 `DirectoryAuthService` 下发 RSA 公钥（SPKI Base64），浏览器用内置 node-forge（`static/gateway/vendor/forge.min.js`，BSD-3-Clause）以 `RSA-OAEP`+`SHA-256` 加密；服务端必须显式设置 OAEP 参数（`MGF1ParameterSpec.SHA256`），否则 SunJCE 默认 MGF1 是 SHA-1，与前端不兼容。

@@ -62,6 +62,7 @@ class GatewayIntegrationTest {
     void resetWritableShareDirectories() throws Exception {
         resetDirectory(Path.of("target/test-share-write"));
         resetDirectory(Path.of("target/test-share-auth"));
+        resetDirectory(Path.of("target/test-share-capped"));
         Files.writeString(Path.of("target/test-share-auth/seed.txt"), "auth-seed\n");
     }
 
@@ -279,11 +280,11 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(32, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(33, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         JsonNode endpoints = body.get("endpoints");
-        assertTrue(endpoints.isArray() && endpoints.size() == 32);
+        assertTrue(endpoints.isArray() && endpoints.size() == 33);
         for (JsonNode endpoint : endpoints) {
             assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
                     "每个接口都应标注来源文件，便于管理台按来源过滤");
@@ -857,6 +858,73 @@ class GatewayIntegrationTest {
     private HttpResponse<String> exchangeMultipart(String path, String field, String filename, byte[] content)
             throws Exception {
         return exchangeMultipart(path, field, filename, content, null);
+    }
+
+    /** 目录流式上传：请求体就是文件字节，不走 multipart。 */
+    private HttpResponse<String> exchangeStream(String path, byte[] content, String cookie) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "application/octet-stream")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(content));
+        if (cookie != null) {
+            builder.header("Cookie", cookie);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void directoryStreamingUploadAcceptsLargeFilesAndEnforcesOwnLimit() throws Exception {
+        // 3 MB，超过 gateway.max-body-bytes 的默认 2 MB：流式通道不应被它挡住
+        byte[] payload = new byte[3 * 1024 * 1024];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) (i * 31);
+        }
+        HttpResponse<String> upload = exchangeStream(
+                "/test/share-write/?action=upload&filename="
+                        + URLEncoder.encode("大文件.bin", StandardCharsets.UTF_8), payload, null);
+        assertEquals(303, upload.statusCode(), upload.body());
+        Path stored = Path.of("target/test-share-write/大文件.bin");
+        assertTrue(Files.isRegularFile(stored));
+        assertEquals(payload.length, Files.size(stored));
+        assertArrayEquals(payload, Files.readAllBytes(stored));
+
+        // 覆盖开关生效：同一个文件再传一次（overwrite=true）仍然成功
+        HttpResponse<String> again = exchangeStream(
+                "/test/share-write/?action=upload&filename="
+                        + URLEncoder.encode("大文件.bin", StandardCharsets.UTF_8),
+                "rewritten".getBytes(StandardCharsets.UTF_8), null);
+        assertEquals(303, again.statusCode(), again.body());
+        assertEquals("rewritten", Files.readString(stored));
+
+        // directory.max-upload-bytes 仍然生效，半成品不能留下
+        HttpResponse<String> tooLarge = exchangeStream(
+                "/test/share-capped/?action=upload&filename=too-big.bin",
+                new byte[1024 * 1024 + 1], null);
+        assertEquals(413, tooLarge.statusCode(), tooLarge.body());
+        assertEquals("DIRECTORY_UPLOAD_TOO_LARGE",
+                objectMapper.readTree(tooLarge.body()).get("code").asText());
+        assertFalse(Files.exists(Path.of("target/test-share-capped/too-big.bin")));
+
+        HttpResponse<String> invalid = exchangeStream(
+                "/test/share-capped/?action=upload&filename="
+                        + URLEncoder.encode("bad*name.bin", StandardCharsets.UTF_8),
+                "x".getBytes(StandardCharsets.UTF_8), null);
+        assertEquals(400, invalid.statusCode(), invalid.body());
+        assertEquals("DIRECTORY_NAME_INVALID", objectMapper.readTree(invalid.body()).get("code").asText());
+
+        // 只读目录即使带 action=upload 也应 403
+        HttpResponse<String> denied = exchangeStream(
+                "/test/share/?action=upload&filename=blocked.bin",
+                "x".getBytes(StandardCharsets.UTF_8), null);
+        assertEquals(403, denied.statusCode(), denied.body());
+        assertEquals("DIRECTORY_UPLOAD_DISABLED", objectMapper.readTree(denied.body()).get("code").asText());
+
+        // 没有 filename 时按 multipart 路径处理，请求体不是 multipart → 提示缺少文件
+        HttpResponse<String> noFilename = exchangeStream(
+                "/test/share-capped/?action=upload", "x".getBytes(StandardCharsets.UTF_8), null);
+        assertEquals(400, noFilename.statusCode(), noFilename.body());
+        assertEquals("DIRECTORY_UPLOAD_EMPTY",
+                objectMapper.readTree(noFilename.body()).get("code").asText());
     }
 
     private HttpResponse<String> exchangeMultipart(String path,

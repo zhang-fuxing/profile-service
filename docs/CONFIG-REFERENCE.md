@@ -242,6 +242,7 @@ xml:
 | --- | --- |
 | `POST multipart/form-data`，文件字段任意（不写 `action` 时按上传处理） | 上传文件到当前目录；多文件请逐个请求（每个请求一个文件字段） |
 | `POST application/x-www-form-urlencoded`，`action=upload` | 同上，显式声明上传 |
+| `POST ?action=upload&filename=docs.zip`，请求体就是文件字节 | 列表页用的流式上传：服务端边收边写盘（先写同目录临时文件再改名），支持大文件，**不受 `gateway.max-body-bytes` 限制**，只受 `directory.max-upload-bytes` 约束 |
 | `POST application/x-www-form-urlencoded`，`action=mkdir&name=docs` | 新建子目录 |
 | `POST application/x-www-form-urlencoded`，`action=mkdir&name=a/b/c` | 一次创建多级目录；`\` 也当分隔符，多余斜杠忽略，已存在的层级直接复用 |
 | `POST ...?action=logout`（任意表单） | 退出目录登录，清理会话 Cookie |
@@ -250,6 +251,8 @@ xml:
 - 文件名会去掉浏览器带上的目录前缀，再校验路径分隔符、Windows 保留名（`CON`/`NUL`/`COM1`…）、隐藏名前缀；`show-hidden=false` 时不允许创建 `.` 开头的条目。
 - 只会在当前目录内创建条目，目标为软链接时一律 403，避免借软链接写到共享根之外。
 - 列表页只在工具栏放「上传文件」「新建目录」两个按钮，点开才是弹窗；上传弹窗里可以点击选择、把文件拖进去，或直接按 `Ctrl+V` 粘贴截图/文件（截图按时间戳重命名为 `paste-yyyyMMdd-HHmmss.png`）。文件先进入待上传队列，可逐个移除，前端会按 `max-upload-bytes` 先做一次预校验；提交时仍是「一个文件一个请求」，顺序上传。
+- 页面上传走上面的流式通道，所以 37 MB、几百 MB 的文件都能传，不占服务端内存；multipart 上传保留给脚本客户端，但那条路仍受 `gateway.max-body-bytes`（默认 2 MB）约束，超了会直接 413。
+- 如果前面有反向代理，记得放开限制：nginx 默认 `client_max_body_size 1m`，需要调大并重载，否则浏览器只会看到连接被中断。
 - 新建目录弹窗支持多级写法（如 `docs/2026/11`），一次请求即可建完整路径；每一段都要过名称校验，所以 `..`、隐藏前缀、系统保留名照样被拒绝。层级上限 32 层。
 
 目录登录（配置 `auth` 后）：
