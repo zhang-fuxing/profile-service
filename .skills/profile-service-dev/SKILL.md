@@ -105,8 +105,10 @@ endpoints:
 - 支持单段 `Range`（206/416）、`ETag`/`Last-Modified`/304；`max-file-bytes`、`max-zip-bytes` 为 `0` 表示不限。
 - 隐藏文件直链 403；越界 403；超限 413；目录条目与 ZIP 文件数受 `max-entries` 限制。
 - 写操作：`upload`/`mkdir` 打开后路由 `methods` 必须含 `POST`；multipart 不带 `action` 默认按上传，`action=mkdir&name=...` 建目录，成功 303 回列表。
+- 新建目录支持多级：`name=a/b/c` 按 `/`（或 `\`）拆段、逐段 `validateName`，已存在目录复用（幂等），段是文件 → 409，层级上限 `MAX_DIRECTORY_DEPTH=32`；`ensureInsideRoot` 用 `toRealPath` 防止复用软链接段穿越根目录。
 - 上传名称会去掉浏览器带的目录前缀，再拒绝分隔符/保留名/隐藏前缀；软链接目标一律 403。
-- 上传区是 dropzone（`#upload-dropzone`）：点击选择、拖拽、`Ctrl+V` 粘贴都汇入前端队列（`#upload-queue`），可逐个移除，再按 `data-max-upload-bytes` 预校验；提交仍是一个文件一个请求。前端命名/过滤只是体验优化，服务端校验不变。
+- 上传区是 `#upload-dialog` 里的 dropzone（`#upload-dropzone`）：工具栏按钮打开，点击选择、拖拽、`Ctrl+V` 粘贴都汇入前端队列（`#upload-queue`），可逐个移除，再按 `data-max-upload-bytes` 预校验；提交仍是一个文件一个请求。前端命名/过滤只是体验优化，服务端校验不变。
+- 新建目录弹窗 `#mkdir-dialog` 走 `URLSearchParams` 提交 `action=mkdir`，支持多级写法；两个弹窗都用原生 `<dialog>`，脚本在 `directory.js`，CSP 下不能写内联脚本。
 - 目录登录：`auth.username`/`auth.password` 成对配置才生效；密码由浏览器端 node-forge（`static/gateway/vendor/forge.min.js`）用 `RSA-OAEP-SHA256` 加密，服务端 `DirectoryAuthService` 用显式 `OAEPParameterSpec(MGF1ParameterSpec.SHA256)` 解密（默认 MGF1 是 SHA-1，会解不开）。
 - 不要改用 WebCrypto：`crypto.subtle` 只在 https/localhost 等安全上下文存在，内网 http 会拿不到；forge 是纯 JS，无此限制。vendor 文件不要手改，升级时整体替换并保留 `forge.LICENSE.txt`。
 - 会话 Cookie `GW_DIR_<摘要>`（HttpOnly/SameSite=Strict/path=路由前缀），HMAC 签名不落存储；页面 CSP 为 `script-src 'self'`，脚本只能放 `static/gateway/`。

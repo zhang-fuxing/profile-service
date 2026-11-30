@@ -80,6 +80,9 @@ public class DirectoryRenderer implements BodyRenderer {
             "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
             "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9");
 
+    /** 一次 mkdir 请求最多创建的层级数，避免一个请求铺开过深的目录树。 */
+    private static final int MAX_DIRECTORY_DEPTH = 32;
+
     private final PlaceholderResolver placeholderResolver;
 
     private final TemplateEngine templateEngine;
@@ -334,25 +337,61 @@ public class DirectoryRenderer implements BodyRenderer {
         if (!directory.isMkdir()) {
             throw new GatewayException(403, "DIRECTORY_MKDIR_DISABLED", "该共享目录不允许新建目录");
         }
-        String name = safeName(directory, context.form().get("name"), false);
-        Path dest = writableTarget(root, dir, name);
-        if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
-            throw new GatewayException(409, "DIRECTORY_NAME_EXISTS", "同名文件或目录已存在: " + name);
+        List<String> segments = directorySegments(directory, context.form().get("name"));
+        Path current = dir;
+        for (String segment : segments) {
+            current = writableTarget(root, current, segment);
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new GatewayException(409, "DIRECTORY_NAME_EXISTS",
+                            "同名文件已存在: " + segment);
+                }
+                // 已存在的层级直接复用，但必须确认它没有通过软链接跑到根目录外面
+                ensureInsideRoot(root, current);
+                continue;
+            }
+            try {
+                Files.createDirectory(current);
+            } catch (FileAlreadyExistsException ex) {
+                throw new GatewayException(409, "DIRECTORY_NAME_EXISTS", "同名文件或目录已存在: " + segment);
+            } catch (IOException ex) {
+                throw new GatewayException(500, "DIRECTORY_WRITE_FAILED",
+                        "新建目录失败: " + segment + "（" + ex.getMessage() + "）", ex);
+            }
         }
-        try {
-            Files.createDirectory(dest);
-        } catch (FileAlreadyExistsException ex) {
-            throw new GatewayException(409, "DIRECTORY_NAME_EXISTS", "同名文件或目录已存在: " + name);
-        } catch (IOException ex) {
-            throw new GatewayException(500, "DIRECTORY_WRITE_FAILED",
-                    "新建目录失败: " + name + "（" + ex.getMessage() + "）", ex);
+    }
+
+    /**
+     * 新建目录支持多级写法（如 {@code docs/2026/11}）：按 {@code /} 或 {@code \} 拆段，
+     * 逐段做名称校验，多余的分隔符（空段）忽略，层级数受 {@link #MAX_DIRECTORY_DEPTH} 限制。
+     */
+    private List<String> directorySegments(DirectoryDefinition directory, String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) {
+            throw new GatewayException(400, "DIRECTORY_NAME_INVALID", "目录名不能为空");
         }
+        List<String> segments = new ArrayList<>();
+        for (String candidate : value.replace('\\', '/').split("/")) {
+            String segment = candidate.trim();
+            if (segment.isEmpty()) {
+                continue;
+            }
+            if (segments.size() >= MAX_DIRECTORY_DEPTH) {
+                throw new GatewayException(400, "DIRECTORY_NAME_INVALID",
+                        "目录层级不能超过 " + MAX_DIRECTORY_DEPTH + " 层");
+            }
+            segments.add(validateName(directory, segment));
+        }
+        if (segments.isEmpty()) {
+            throw new GatewayException(400, "DIRECTORY_NAME_INVALID", "目录名不能为空");
+        }
+        return segments;
     }
 
     /**
      * 只允许在当前目录下创建条目：拒绝路径分隔符、保留名、隐藏名与指向目录外的软链接。
      *
-     * @param stripPath 上传文件名允许去掉浏览器带上的目录前缀；新建目录不允许包含路径分隔符
+     * @param stripPath 上传文件名允许去掉浏览器带上的目录前缀；新建目录逐段校验时不剥离
      */
     private String safeName(DirectoryDefinition directory, String raw, boolean stripPath) {
         String value = raw == null ? "" : raw.trim();
@@ -362,6 +401,10 @@ public class DirectoryRenderer implements BodyRenderer {
                 value = value.substring(separator + 1).trim();
             }
         }
+        return validateName(directory, value);
+    }
+
+    private String validateName(DirectoryDefinition directory, String value) {
         if (value.isEmpty() || ".".equals(value) || "..".equals(value)) {
             throw new GatewayException(400, "DIRECTORY_NAME_INVALID", "名称不能为空，也不能是 . 或 ..");
         }
@@ -396,6 +439,21 @@ public class DirectoryRenderer implements BodyRenderer {
             throw new GatewayException(403, "DIRECTORY_TRAVERSAL", "禁止通过软链接写入共享目录之外的路径");
         }
         return dest;
+    }
+
+    /** 已存在的目录可能是指向根目录外的软链接，用真实路径再确认一次。 */
+    private void ensureInsideRoot(Path root, Path path) {
+        try {
+            if (!path.toRealPath().startsWith(root.toRealPath())) {
+                throw new GatewayException(403, "DIRECTORY_TRAVERSAL",
+                        "禁止通过软链接写入共享目录之外的路径");
+            }
+        } catch (NoSuchFileException ex) {
+            // 目标尚未创建，父级已在根内，交给后续创建步骤
+        } catch (IOException ex) {
+            throw new GatewayException(500, "DIRECTORY_WRITE_FAILED",
+                    "校验目录路径失败（" + ex.getMessage() + "）", ex);
+        }
     }
 
     private String directoryUrl(GatewayRequestContext context) {

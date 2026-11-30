@@ -236,7 +236,8 @@ public class OpenApiBuilder {
                     ? List.of("upload", "mkdir") : List.of(directory.isUpload() ? "upload" : "mkdir"));
             properties.put("action", action);
             if (directory.isMkdir()) {
-                properties.put("name", Map.of("type", "string", "description", "新建目录名"));
+                properties.put("name", Map.of("type", "string", "description",
+                        "新建目录名，支持 a/b/c 多级，已存在的层级会复用"));
             }
             if (directory.isUpload()) {
                 Map<String, Object> file = new LinkedHashMap<>();

@@ -681,14 +681,19 @@ class GatewayIntegrationTest {
 
         HttpResponse<String> listing = exchange("GET", "/test/share-write/", Map.of(), null);
         assertEquals(200, listing.statusCode());
-        assertTrue(listing.body().contains("id=\"upload-form\""), "开启 upload 后列表页应出现上传面板");
+        assertTrue(listing.body().contains("id=\"upload-form\""), "开启 upload 后列表页应出现上传表单");
         assertTrue(listing.body().contains("id=\"mkdir-form\""), "开启 mkdir 后列表页应出现新建目录表单");
+        assertTrue(listing.body().contains("id=\"upload-dialog\""), "上传组件应收在弹窗里");
+        assertTrue(listing.body().contains("id=\"upload-open\""), "列表页应有打开上传弹窗的按钮");
+        assertTrue(listing.body().contains("id=\"mkdir-dialog\""), "新建目录应收在弹窗里");
+        assertTrue(listing.body().contains("id=\"mkdir-open\""), "列表页应有打开新建目录弹窗的按钮");
         assertTrue(listing.body().contains("data-action-url=\"/test/share-write/\""), listing.body());
         assertTrue(listing.body().contains("/gateway/directory.js"));
-        assertTrue(listing.body().contains("id=\"upload-dropzone\""), "上传区应为可拖拽的 dropzone");
+        assertTrue(listing.body().contains("id=\"upload-dropzone\""), "上传弹窗内应为可拖拽的 dropzone");
         assertTrue(listing.body().contains("<kbd>V</kbd>"), "上传区应提示 Ctrl+V 粘贴上传");
         assertTrue(listing.body().contains("data-max-upload-bytes=\"0\""),
-                "上传区应把单文件上限下发给前端预校验（0 表示不限）");
+                "上传表单应把单文件上限下发给前端预校验（0 表示不限）");
+        assertTrue(listing.body().contains("a/b/c"), "新建目录弹窗应提示支持多级目录");
         assertTrue(listing.headers().firstValue("Content-Security-Policy").orElse("")
                 .contains("script-src 'self'"));
 
@@ -701,6 +706,7 @@ class GatewayIntegrationTest {
         HttpResponse<String> readOnly = exchange("GET", "/test/share/", Map.of(), null);
         assertEquals(200, readOnly.statusCode());
         assertFalse(readOnly.body().contains("id=\"upload-dropzone\""), "只读目录不应出现上传区");
+        assertFalse(readOnly.body().contains("id=\"upload-open\""), "只读目录不应出现上传按钮");
 
         HttpResponse<String> denied = exchangeMultipart("/test/share/", "file", "blocked.txt",
                 "no\n".getBytes(StandardCharsets.UTF_8));
@@ -727,6 +733,50 @@ class GatewayIntegrationTest {
                 "action=mkdir&name=.hidden-dir");
         assertEquals(403, hidden.statusCode(), hidden.body());
         assertEquals("DIRECTORY_HIDDEN", objectMapper.readTree(hidden.body()).get("code").asText());
+    }
+
+    @Test
+    void directoryMkdirCreatesNestedLevelsAndReusesExistingOnes() throws Exception {
+        HttpResponse<String> nested = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name="
+                        + URLEncoder.encode("多级/子目录/leaf", StandardCharsets.UTF_8));
+        assertEquals(303, nested.statusCode(), nested.body());
+        assertTrue(Files.isDirectory(Path.of("target/test-share-write/多级/子目录/leaf")));
+
+        // 反斜杠同样按分隔符处理，多余斜杠产生的空段忽略
+        HttpResponse<String> backslash = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name=" + URLEncoder.encode("win\\path//leaf", StandardCharsets.UTF_8));
+        assertEquals(303, backslash.statusCode(), backslash.body());
+        assertTrue(Files.isDirectory(Path.of("target/test-share-write/win/path/leaf")));
+
+        // 已存在的层级直接复用，重复提交保持幂等
+        HttpResponse<String> again = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name="
+                        + URLEncoder.encode("多级/子目录/leaf", StandardCharsets.UTF_8));
+        assertEquals(303, again.statusCode(), again.body());
+
+        HttpResponse<String> escape = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name=" + URLEncoder.encode("多级/../escape", StandardCharsets.UTF_8));
+        assertEquals(400, escape.statusCode(), escape.body());
+        assertEquals("DIRECTORY_NAME_INVALID", objectMapper.readTree(escape.body()).get("code").asText());
+
+        HttpResponse<String> hiddenSegment = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name=.hidden/nested");
+        assertEquals(403, hiddenSegment.statusCode(), hiddenSegment.body());
+        assertEquals("DIRECTORY_HIDDEN", objectMapper.readTree(hiddenSegment.body()).get("code").asText());
+        assertFalse(Files.exists(Path.of("target/test-share-write/.hidden")));
+
+        Files.writeString(Path.of("target/test-share-write/blocking.txt"), "x\n");
+        HttpResponse<String> fileConflict = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name=" + URLEncoder.encode("blocking.txt/child", StandardCharsets.UTF_8));
+        assertEquals(409, fileConflict.statusCode(), fileConflict.body());
+        assertEquals("DIRECTORY_NAME_EXISTS", objectMapper.readTree(fileConflict.body()).get("code").asText());
     }
 
     @Test

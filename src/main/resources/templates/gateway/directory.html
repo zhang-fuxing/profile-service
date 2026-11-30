@@ -17,6 +17,7 @@
             --shadow: 0 10px 30px rgba(28, 35, 51, .08);
         }
         * { box-sizing: border-box; }
+        [hidden] { display: none !important; }
         body {
             margin: 0;
             background: var(--bg);
@@ -140,23 +141,10 @@
             color: #8a6200;
             font-size: 13px;
         }
-        .tools {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: flex-start;
-            gap: 14px;
-            margin-bottom: 14px;
-            padding: 16px;
-            background: var(--panel);
-            border: 1px solid var(--line);
-            border-radius: 16px;
-            box-shadow: var(--shadow);
-        }
         .upload-card {
             display: flex;
-            flex: 1 1 420px;
             flex-direction: column;
-            gap: 10px;
+            gap: 12px;
             min-width: 0;
         }
         .dropzone {
@@ -260,29 +248,50 @@
         .queue .qdel:hover { background: rgba(192, 57, 43, .12); color: #c0392b; }
         .upload-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
         .upload-actions .btn[disabled], .btn[disabled] { opacity: .5; cursor: not-allowed; filter: none; }
-        .mkdir-row {
+        button.btn { font-family: inherit; cursor: pointer; }
+        .dialog {
+            width: min(560px, calc(100vw - 32px));
+            max-height: calc(100vh - 64px);
+            padding: 0;
+            border: 1px solid var(--line);
+            border-radius: 18px;
+            background: var(--panel);
+            color: var(--text);
+            box-shadow: 0 24px 64px rgba(16, 22, 36, .28);
+            overflow: auto;
+        }
+        .dialog::backdrop { background: rgba(16, 20, 28, .45); }
+        .dialog-head { padding: 20px 20px 10px; }
+        .dialog-head h2 { margin: 0 0 4px; font-size: 16px; line-height: 1.4; }
+        .dialog-sub { margin: 0; color: var(--muted); font-size: 12px; }
+        .dialog-sub code { padding: 1px 5px; font-size: 11px; }
+        .dialog form { padding: 0 20px 20px; }
+        .dialog-actions {
             display: flex;
-            flex: 0 1 auto;
+            flex-wrap: wrap;
             align-items: center;
             gap: 8px;
-            padding-top: 2px;
+            margin-top: 16px;
         }
-        .tool-form { display: flex; align-items: center; gap: 8px; }
-        .tool-form input[type="text"] {
-            padding: 6px 10px;
+        .dialog-actions .spacer { flex: 1 1 auto; }
+        .dialog-actions .btn { margin-left: 0; padding: 6px 14px; font-size: 13px; }
+        .dialog-field {
+            width: 100%;
+            padding: 10px 12px;
             border: 1px solid var(--line);
-            border-radius: 8px;
+            border-radius: 10px;
             background: var(--bg);
             color: var(--text);
+            font: inherit;
             font-size: 13px;
         }
-        .tool-form input[type="text"] { width: 180px; }
+        .dialog-field:focus {
+            border-color: var(--brand);
+            outline: none;
+            box-shadow: 0 0 0 3px var(--brand-soft);
+        }
         .hint { color: var(--muted); font-size: 12px; }
-        .tool-message {
-            flex-basis: 100%;
-            margin: 0;
-            font-size: 13px;
-        }
+        .tool-message { margin: 0; font-size: 13px; }
         .tool-message.error { color: #c0392b; }
         .tool-message.ok { color: #1f8a4c; }
         .session { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
@@ -323,7 +332,7 @@
     </style>
 </head>
 <body>
-<main class="wrap">
+<main class="wrap" th:attr="data-action-url=${actionUrl}">
     <header class="hero">
         <span class="badge">共享目录</span>
         <h1 th:text="${endpointId}">share</h1>
@@ -343,6 +352,8 @@
             </span>
         </nav>
         <div class="toolbar-actions">
+            <button th:if="${uploadEnabled}" type="button" class="btn" id="upload-open">上传文件</button>
+            <button th:if="${mkdirEnabled}" type="button" class="btn ghost" id="mkdir-open">新建目录</button>
             <a th:if="${parentHref != null}" th:href="${parentHref}" class="up">↑ 返回上级</a>
             <a th:if="${zipEnabled}" th:href="${zipHref}" class="btn ghost">下载 ZIP</a>
             <form th:if="${authEnabled}" th:attr="action=${actionUrl}" method="post" class="session">
@@ -357,37 +368,58 @@
         目录条目超过 <span th:text="${maxEntries}">2000</span> 条，已截断显示；可调大 directory.max-entries。
     </div>
 
-    <section th:if="${uploadEnabled or mkdirEnabled}" class="tools"
-             th:attr="data-action-url=${actionUrl}, data-max-upload-bytes=${maxUploadBytes}">
-        <form th:if="${uploadEnabled}" id="upload-form" class="upload-card" method="post"
-              enctype="multipart/form-data" th:attr="action=${actionUrl}">
+    <dialog th:if="${uploadEnabled}" id="upload-dialog" class="dialog"
+             aria-labelledby="upload-dialog-title">
+        <div class="dialog-head">
+            <h2 id="upload-dialog-title">上传文件</h2>
+            <p class="dialog-sub">
+                拖到这里、点击选择，或直接 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴 ·
+                单文件上限 <span th:text="${maxUploadLabel}">不限</span>
+                <span th:if="${overwriteEnabled}"> · 同名文件会被覆盖</span>
+            </p>
+        </div>
+        <form id="upload-form" class="upload-card" method="post" enctype="multipart/form-data"
+              th:attr="action=${actionUrl}, data-max-upload-bytes=${maxUploadBytes}">
             <input type="hidden" name="action" value="upload"/>
             <label class="dropzone" id="upload-dropzone">
                 <span class="dz-icon" aria-hidden="true">⬆</span>
                 <span class="dz-title">把文件拖到这里，或<em>点击选择文件</em></span>
-                <span class="dz-sub">
-                    也可以直接按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图或文件 ·
-                    单文件上限 <span th:text="${maxUploadLabel}">不限</span>
-                    <span th:if="${overwriteEnabled}"> · 同名文件会被覆盖</span>
-                </span>
+                <span class="dz-sub">支持多选，也支持从剪贴板粘贴截图</span>
                 <input type="file" id="upload-input" name="file" class="visually-hidden" multiple/>
             </label>
             <ul id="upload-queue" class="queue" hidden></ul>
-            <div class="upload-actions">
-                <button type="submit" class="btn" id="upload-submit" disabled>上传</button>
+            <p id="upload-message" class="tool-message" hidden></p>
+            <div class="dialog-actions">
                 <button type="button" class="btn ghost" id="upload-clear" hidden>清空</button>
                 <span class="hint" id="upload-progress"></span>
+                <span class="spacer"></span>
+                <button type="button" class="btn ghost" id="upload-cancel">取消</button>
+                <button type="submit" class="btn" id="upload-submit" disabled>上传</button>
             </div>
         </form>
-        <form th:if="${mkdirEnabled}" id="mkdir-form" class="mkdir-row" method="post"
-              th:attr="action=${actionUrl}">
+    </dialog>
+
+    <dialog th:if="${mkdirEnabled}" id="mkdir-dialog" class="dialog"
+             aria-labelledby="mkdir-dialog-title">
+        <div class="dialog-head">
+            <h2 id="mkdir-dialog-title">新建目录</h2>
+            <p class="dialog-sub">
+                支持多级，用 <code>/</code> 分隔，例如 <code>docs/2026/11</code>；
+                已存在的层级会直接复用
+            </p>
+        </div>
+        <form id="mkdir-form" method="post" th:attr="action=${actionUrl}">
             <input type="hidden" name="action" value="mkdir"/>
-            <input type="text" id="mkdir-name" name="name" maxlength="255" placeholder="新目录名"
-                   autocomplete="off"/>
-            <button type="submit" class="btn ghost">新建目录</button>
+            <input type="text" id="mkdir-name" name="name" class="dialog-field" maxlength="1024"
+                   placeholder="目录名，可输入 a/b/c" autocomplete="off" spellcheck="false"/>
+            <p id="mkdir-message" class="tool-message" hidden></p>
+            <div class="dialog-actions">
+                <span class="spacer"></span>
+                <button type="button" class="btn ghost" id="mkdir-cancel">取消</button>
+                <button type="submit" class="btn" id="mkdir-submit">创建</button>
+            </div>
         </form>
-        <p id="tool-message" class="tool-message" hidden></p>
-    </section>
+    </dialog>
 
     <section class="panel">
         <table>

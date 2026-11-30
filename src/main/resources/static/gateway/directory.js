@@ -1,52 +1,98 @@
 /**
  * 目录写操作：上传文件与新建目录。
  *
+ * 上传和新建目录都收在工具栏按钮后面，点按钮弹出 <dialog>，页面不再常驻写操作面板。
+ *
  * 上传支持三种入口，最终都汇入同一个待上传队列：
- * 1. 点击拖拽区选择文件；
- * 2. 把文件拖进拖拽区；
+ * 1. 在对话框里点击拖拽区选择文件；
+ * 2. 把文件拖进对话框（拖到页面任意位置会自动打开对话框）；
  * 3. 在页面上按 Ctrl+V 粘贴剪贴板里的文件（截图会按时间戳自动命名）。
  *
  * 全部使用 fetch 提交 FormData（multipart/form-data），服务端成功返回 303 重定向到目录列表，
- * 失败返回统一 JSON 错误（ApiError），这里取 message 展示在工具栏下方。
+ * 失败返回统一 JSON 错误（ApiError），这里取 message 展示在对话框内。
  * 多文件按顺序逐个上传，避免单个请求体触发 gateway.max-body-bytes。
  */
 (function () {
     'use strict';
 
-    var section = document.querySelector('.tools');
-    if (!section) {
-        return;
-    }
-    var actionUrl = section.getAttribute('data-action-url') || window.location.pathname;
-    var maxUploadBytes = parseInt(section.getAttribute('data-max-upload-bytes') || '0', 10) || 0;
-    var messageBox = document.getElementById('tool-message');
+    var wrap = document.querySelector('.wrap');
+    var actionUrl = (wrap && wrap.getAttribute('data-action-url')) || window.location.pathname;
+
     var uploadForm = document.getElementById('upload-form');
+    var uploadDialog = document.getElementById('upload-dialog');
+    var uploadOpenButton = document.getElementById('upload-open');
     var dropzone = document.getElementById('upload-dropzone');
     var uploadInput = document.getElementById('upload-input');
     var uploadButton = document.getElementById('upload-submit');
+    var uploadCancel = document.getElementById('upload-cancel');
     var clearButton = document.getElementById('upload-clear');
     var queueList = document.getElementById('upload-queue');
+    var uploadMessage = document.getElementById('upload-message');
     var progressLabel = document.getElementById('upload-progress');
-    var mkdirForm = document.getElementById('mkdir-form');
-    var mkdirInput = document.getElementById('mkdir-name');
 
+    var mkdirForm = document.getElementById('mkdir-form');
+    var mkdirDialog = document.getElementById('mkdir-dialog');
+    var mkdirOpenButton = document.getElementById('mkdir-open');
+    var mkdirInput = document.getElementById('mkdir-name');
+    var mkdirMessage = document.getElementById('mkdir-message');
+    var mkdirSubmit = document.getElementById('mkdir-submit');
+    var mkdirCancel = document.getElementById('mkdir-cancel');
+
+    var maxUploadBytes = uploadForm
+        ? (parseInt(uploadForm.getAttribute('data-max-upload-bytes') || '0', 10) || 0)
+        : 0;
     var queue = [];
     var uploading = false;
+    var creating = false;
 
-    function show(text, ok) {
-        if (!messageBox) {
+    function show(box, text, ok) {
+        if (!box) {
             return;
         }
-        messageBox.textContent = text;
-        messageBox.className = 'tool-message ' + (ok ? 'ok' : 'error');
-        messageBox.hidden = false;
+        box.textContent = text;
+        box.className = 'tool-message ' + (ok ? 'ok' : 'error');
+        box.hidden = false;
     }
 
-    function clearMessage() {
-        if (messageBox) {
-            messageBox.hidden = true;
-            messageBox.textContent = '';
+    function clearMessage(box) {
+        if (box) {
+            box.hidden = true;
+            box.textContent = '';
         }
+    }
+
+    function openDialog(dialog) {
+        if (!dialog || dialog.open) {
+            return;
+        }
+        if (typeof dialog.showModal === 'function') {
+            dialog.showModal();
+        } else {
+            dialog.setAttribute('open', '');
+        }
+    }
+
+    function closeDialog(dialog) {
+        if (!dialog || !dialog.open) {
+            return;
+        }
+        if (typeof dialog.close === 'function') {
+            dialog.close();
+        } else {
+            dialog.removeAttribute('open');
+        }
+    }
+
+    /** 点遮罩（dialog 自身区域）关闭，点内容不关闭。 */
+    function bindBackdrop(dialog) {
+        if (!dialog) {
+            return;
+        }
+        dialog.addEventListener('click', function (event) {
+            if (event.target === dialog) {
+                closeDialog(dialog);
+            }
+        });
     }
 
     function formatSize(bytes) {
@@ -142,13 +188,19 @@
             clearButton.hidden = queue.length === 0 || uploading;
         }
         uploadButton.disabled = uploading || queue.length === 0;
-        uploadButton.textContent = uploading ? '上传中…' : (queue.length > 1 ? '上传 ' + queue.length + ' 个文件' : '上传');
+        uploadButton.textContent = uploading
+            ? '上传中…'
+            : (queue.length > 1 ? '上传 ' + queue.length + ' 个文件' : '上传');
     }
 
     /** 把 File 列表加进队列；粘贴来源会按时间戳重命名截图，其余按原文件名清洗。 */
     function addFiles(fileList, fromPaste) {
+        if (!uploadForm) {
+            return;
+        }
+        openDialog(uploadDialog);
         if (uploading) {
-            show('正在上传，请稍候再添加文件', false);
+            show(uploadMessage, '正在上传，请稍候再添加文件', false);
             return;
         }
         var added = 0;
@@ -175,7 +227,7 @@
         });
         renderQueue();
         if (added > 0) {
-            clearMessage();
+            clearMessage(uploadMessage);
         }
         var notes = [];
         if (skippedSize > 0) {
@@ -185,14 +237,14 @@
             notes.push(skippedDuplicate + ' 个同名文件已在队列中');
         }
         if (notes.length > 0) {
-            show(notes.join('；') + (added > 0 ? '，其余已加入队列' : ''), false);
+            show(uploadMessage, notes.join('；') + (added > 0 ? '，其余已加入队列' : ''), false);
         }
     }
 
-    function postForm(formData) {
+    function postForm(body) {
         return window.fetch(actionUrl, {
             method: 'POST',
-            body: formData,
+            body: body,
             credentials: 'same-origin',
             redirect: 'follow'
         }).then(function (response) {
@@ -218,6 +270,9 @@
         }
         var total = queue.length;
         uploading = true;
+        if (uploadCancel) {
+            uploadCancel.disabled = true;
+        }
         renderQueue();
         var chain = Promise.resolve();
         var done = 0;
@@ -244,17 +299,28 @@
             uploading = false;
             // 失败的条目留在队列里，便于重试
             queue = queue.slice(done);
+            if (uploadCancel) {
+                uploadCancel.disabled = false;
+            }
             renderQueue();
             if (progressLabel) {
                 progressLabel.textContent = done > 0 ? '已上传 ' + done + '/' + total + '，其余未完成' : '';
             }
-            show(error.message, false);
+            show(uploadMessage, error.message, false);
         });
     }
 
     if (uploadForm) {
+        bindBackdrop(uploadDialog);
+
+        if (uploadOpenButton) {
+            uploadOpenButton.addEventListener('click', function () {
+                openDialog(uploadDialog);
+            });
+        }
+
         uploadInput.addEventListener('change', function () {
-            addFiles(uploadInput.files);
+            addFiles(uploadInput.files, false);
             // 清空原生选择，保证再次选择同一个文件也能触发 change
             uploadInput.value = '';
         });
@@ -262,11 +328,17 @@
         uploadForm.addEventListener('submit', function (event) {
             event.preventDefault();
             if (!queue.length) {
-                show('请选择要上传的文件', false);
+                show(uploadMessage, '请选择要上传的文件', false);
                 return;
             }
             uploadQueue();
         });
+
+        if (uploadCancel) {
+            uploadCancel.addEventListener('click', function () {
+                closeDialog(uploadDialog);
+            });
+        }
 
         if (clearButton) {
             clearButton.addEventListener('click', function () {
@@ -278,7 +350,7 @@
                 if (progressLabel) {
                     progressLabel.textContent = '';
                 }
-                clearMessage();
+                clearMessage(uploadMessage);
             });
         }
 
@@ -307,14 +379,15 @@
                 event.stopPropagation();
                 dropzone.classList.remove('dragover');
                 if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
-                    addFiles(event.dataTransfer.files);
+                    addFiles(event.dataTransfer.files, false);
                 }
             });
         }
 
-        // 拖到页面其它位置时不要让浏览器直接打开文件，提示用户拖进上传区
+        // 拖到页面其它位置时不打开文件，直接弹出上传对话框并接收
         document.addEventListener('dragover', function (event) {
-            if (event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') >= 0) {
+            if (event.dataTransfer
+                    && Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') >= 0) {
                 event.preventDefault();
             }
         });
@@ -323,7 +396,9 @@
                 return;
             }
             event.preventDefault();
-            show('请把文件拖到上传区域的虚线框内', false);
+            if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
+                addFiles(event.dataTransfer.files, false);
+            }
         });
 
         // 剪贴板上传：截图 / 从文件管理器复制的文件
@@ -355,20 +430,60 @@
     }
 
     if (mkdirForm) {
+        bindBackdrop(mkdirDialog);
+
+        if (mkdirOpenButton) {
+            mkdirOpenButton.addEventListener('click', function () {
+                openDialog(mkdirDialog);
+                if (mkdirInput) {
+                    window.setTimeout(function () {
+                        mkdirInput.focus();
+                    }, 0);
+                }
+            });
+        }
+
+        if (mkdirCancel) {
+            mkdirCancel.addEventListener('click', function () {
+                closeDialog(mkdirDialog);
+            });
+        }
+
         mkdirForm.addEventListener('submit', function (event) {
             event.preventDefault();
-            var name = mkdirInput ? mkdirInput.value.trim() : '';
-            if (!name) {
-                show('请输入目录名', false);
+            if (creating) {
                 return;
             }
-            var data = new FormData();
-            data.append('action', 'mkdir');
-            data.append('name', name);
-            postForm(data).then(function () {
+            var name = mkdirInput ? mkdirInput.value.trim() : '';
+            if (!name) {
+                show(mkdirMessage, '请输入目录名', false);
+                if (mkdirInput) {
+                    mkdirInput.focus();
+                }
+                return;
+            }
+            if (name.length > 1024) {
+                show(mkdirMessage, '目录名太长（不超过 1024 个字符）', false);
+                return;
+            }
+            var body = new URLSearchParams();
+            body.append('action', 'mkdir');
+            body.append('name', name);
+            creating = true;
+            if (mkdirSubmit) {
+                mkdirSubmit.disabled = true;
+                mkdirSubmit.textContent = '创建中…';
+            }
+            clearMessage(mkdirMessage);
+            postForm(body).then(function () {
                 window.location.reload();
             }).catch(function (error) {
-                show(error.message, false);
+                creating = false;
+                if (mkdirSubmit) {
+                    mkdirSubmit.disabled = false;
+                    mkdirSubmit.textContent = '创建';
+                }
+                show(mkdirMessage, error.message, false);
             });
         });
     }
