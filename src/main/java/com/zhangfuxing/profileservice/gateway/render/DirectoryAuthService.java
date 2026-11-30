@@ -27,9 +27,9 @@ import java.util.Locale;
 /**
  * 目录共享的登录认证：RSA 解密前端提交的密码 + HMAC 签名的会话 Cookie。
  *
- * <p>密码加密使用 RSA-OAEP-SHA256：浏览器用 WebCrypto 以服务端下发的公钥（SPKI Base64）加密，
- * 服务端用 JDK 内置 JCA 解密。必须显式指定 OAEP 参数（摘要与 MGF1 都用 SHA-256），
- * 否则 SunJCE 的默认 MGF1 是 SHA-1，与浏览器 WebCrypto 的结果不兼容。</p>
+ * <p>密码加密使用 RSA-OAEP-SHA256：浏览器用内置的 node-forge（纯 JS，不依赖安全上下文）
+ * 以服务端下发的公钥（SPKI Base64）加密，服务端用 JDK 内置 JCA 解密。必须显式指定 OAEP 参数
+ * （摘要与 MGF1 都用 SHA-256），否则 SunJCE 的默认 MGF1 是 SHA-1，与前端结果不兼容。</p>
  *
  * <p>会话不落存储：Cookie 值为 {@code v1.<username>.<expires>.<hmac>}，用进程内随机密钥签名，
  * 校验时比对签名与过期时间。进程重启后旧会话自然失效。</p>

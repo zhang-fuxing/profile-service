@@ -1,9 +1,12 @@
 /**
- * 目录登录：用服务端下发的 RSA 公钥（SPKI Base64）通过 WebCrypto 加密密码，
- * 只有密文会随表单提交，明文密码不会进入请求体、访问日志或请求录制。
+ * 目录登录：用服务端下发的 RSA 公钥（SPKI Base64）在浏览器端加密密码。
  *
- * 依赖安全上下文（https 或 localhost）才有的 window.crypto.subtle；
- * 非安全上下文下不降级为明文提交，直接提示改用 https / localhost 访问。
+ * 加密使用随应用一起托管的 node-forge 1.3.1（static/gateway/vendor/forge.min.js，BSD-3-Clause，
+ * 许可证见同目录 forge.LICENSE.txt），算法为 RSA-OAEP + SHA-256（摘要与 MGF1 都用 SHA-256），
+ * 与服务端 DirectoryAuthService 的解密参数一致。这里刻意不使用 WebCrypto：
+ * crypto.subtle 只在 https / localhost 等安全上下文可用，内网 http 访问时会缺失。
+ *
+ * 只有密文会随表单提交，明文密码不会进入请求体、访问日志或请求录制。
  */
 (function () {
     'use strict';
@@ -28,33 +31,26 @@
         messageBox.hidden = false;
     }
 
-    function base64ToBytes(value) {
-        var binary = window.atob(value);
-        var bytes = new Uint8Array(binary.length);
-        for (var i = 0; i < binary.length; i++) {
-            bytes[i] = binary.charCodeAt(i);
-        }
-        return bytes;
-    }
-
-    function bytesToBase64(bytes) {
-        var binary = '';
-        for (var i = 0; i < bytes.length; i++) {
-            binary += String.fromCharCode(bytes[i]);
-        }
-        return window.btoa(binary);
-    }
-
-    function cryptoAvailable() {
-        return !!(window.crypto && window.crypto.subtle && window.TextEncoder);
-    }
-
-    if (!cryptoAvailable()) {
-        showError('当前页面不是安全上下文，浏览器不会提供 WebCrypto；请通过 https 或 localhost 访问后再登录。');
+    function disableSubmit(disabled) {
         if (submitButton) {
-            submitButton.disabled = true;
+            submitButton.disabled = disabled;
         }
+    }
+
+    if (!window.forge) {
+        showError('前端加密库未加载成功，请刷新页面重试。');
+        disableSubmit(true);
         return;
+    }
+
+    function encryptPassword(password) {
+        var publicKey = window.forge.pki.publicKeyFromAsn1(
+            window.forge.asn1.fromDer(window.forge.util.decode64(publicKeyBase64)));
+        var cipher = publicKey.encrypt(window.forge.util.encodeUtf8(password), 'RSA-OAEP', {
+            md: window.forge.md.sha256.create(),
+            mgf1: { md: window.forge.md.sha256.create() }
+        });
+        return window.forge.util.encode64(cipher);
     }
 
     form.addEventListener('submit', function (event) {
@@ -67,27 +63,15 @@
             showError('请输入密码');
             return;
         }
-        if (submitButton) {
-            submitButton.disabled = true;
+        disableSubmit(true);
+        try {
+            cipherInput.value = encryptPassword(password);
+            algorithmInput.value = algorithm;
+            passwordInput.value = '';
+            form.submit();
+        } catch (error) {
+            showError('密码加密失败，请刷新页面后重试');
+            disableSubmit(false);
         }
-        window.crypto.subtle
-            .importKey('spki', base64ToBytes(publicKeyBase64),
-                { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt'])
-            .then(function (key) {
-                return window.crypto.subtle.encrypt(
-                    { name: 'RSA-OAEP' }, key, new window.TextEncoder().encode(password));
-            })
-            .then(function (cipherBuffer) {
-                cipherInput.value = bytesToBase64(new Uint8Array(cipherBuffer));
-                algorithmInput.value = algorithm;
-                passwordInput.value = '';
-                form.submit();
-            })
-            .catch(function () {
-                showError('密码加密失败，请刷新页面后重试');
-                if (submitButton) {
-                    submitButton.disabled = false;
-                }
-            });
     });
 })();

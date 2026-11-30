@@ -83,9 +83,9 @@ response:
 - 隐藏文件直链 403；`..`/绝对路径/目录外软链接 403；超过 `max-file-bytes`/`max-zip-bytes` 413。
 - `max-entries` 同时限制列表和 ZIP 文件数。
 - 写操作都是 POST：multipart（不带 `action` 默认按上传）/ `action=upload` / `action=mkdir&name=...` / `action=logout`；成功 303 回列表。名称会去掉浏览器路径前缀，再拒绝分隔符、Windows 保留名、隐藏前缀（`show-hidden=false`）。
-- 登录页由 `DirectoryAuthService` 下发 RSA 公钥（SPKI Base64），浏览器 WebCrypto 用 `RSA-OAEP`+`SHA-256` 加密；服务端必须显式设置 OAEP 参数（`MGF1ParameterSpec.SHA256`），否则 SunJCE 默认 MGF1 是 SHA-1，与浏览器不兼容。
+- 登录页由 `DirectoryAuthService` 下发 RSA 公钥（SPKI Base64），浏览器用内置 node-forge（`static/gateway/vendor/forge.min.js`，BSD-3-Clause）以 `RSA-OAEP`+`SHA-256` 加密；服务端必须显式设置 OAEP 参数（`MGF1ParameterSpec.SHA256`），否则 SunJCE 默认 MGF1 是 SHA-1，与前端不兼容。
 - 目录会话 Cookie `GW_DIR_<id 摘要>` 是 HMAC-SHA256 签名的 `v1.<用户>.<过期>`，HttpOnly + SameSite=Strict，path 为路由前缀；重启即失效，不落存储。明文密码提交返回 400 `DIRECTORY_PASSWORD_NOT_ENCRYPTED`。
-- WebCrypto 只在安全上下文（https / localhost）可用；内网 IP + http 打开时登录页会提示，不会降级明文。
+- 不用 WebCrypto（`crypto.subtle` 只在安全上下文可用，内网 http 会缺失）；forge 是纯 JS，`http://192.168.x.x` 也能加密登录。
 - 目录页/登录页 CSP 为 `script-src 'self'`，脚本必须放 `static/gateway/*.js`，不能写内联 `<script>`。
 
 ## 访问控制

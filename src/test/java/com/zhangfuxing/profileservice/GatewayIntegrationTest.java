@@ -723,6 +723,8 @@ class GatewayIntegrationTest {
         assertTrue(anonymous.body().contains("id=\"login-form\""));
         assertTrue(anonymous.body().contains("action=\"/test/share-auth/\""));
         assertTrue(anonymous.body().contains("/gateway/directory-login.js"));
+        assertTrue(anonymous.body().contains("/gateway/vendor/forge.min.js"),
+                "密码加密应使用内置前端库，而不是依赖 WebCrypto 安全上下文");
         assertTrue(anonymous.headers().firstValue("Set-Cookie").orElse("").isEmpty());
         String publicKey = extractPublicKey(anonymous.body());
         assertFalse(publicKey.isEmpty(), "登录页应下发 RSA 公钥");
@@ -778,7 +780,7 @@ class GatewayIntegrationTest {
         return matcher.find() ? matcher.group(1) : "";
     }
 
-    /** 模拟浏览器 WebCrypto 的 RSA-OAEP-SHA256 加密（摘要与 MGF1 都用 SHA-256）。 */
+    /** 与登录页 node-forge 一致的 RSA-OAEP-SHA256 加密（摘要与 MGF1 都用 SHA-256）。 */
     private String encryptPassword(String publicKeyBase64, String password) throws Exception {
         PublicKey key = KeyFactory.getInstance("RSA").generatePublic(
                 new X509EncodedKeySpec(Base64.getDecoder().decode(publicKeyBase64)));

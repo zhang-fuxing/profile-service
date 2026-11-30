@@ -250,9 +250,9 @@ xml:
 目录登录（配置 `auth` 后）：
 
 - 未登录访问任意路径（含文件直链、ZIP、上传）会返回登录页（HTML，状态 200）；对 POST 请求直接返回 401 `DIRECTORY_UNAUTHORIZED`。
-- 登录页下发 RSA 公钥（SPKI Base64），浏览器用 WebCrypto 以 `RSA-OAEP` + `SHA-256` 加密密码后提交；服务端要求字段 `password-algorithm=rsa-oaep-sha256`，明文密码直接 400 拒绝。
+- 登录页下发 RSA 公钥（SPKI Base64），浏览器用随应用托管的 node-forge（`static/gateway/vendor/forge.min.js`）以 `RSA-OAEP` + `SHA-256` 加密密码后提交；服务端要求字段 `password-algorithm=rsa-oaep-sha256`，明文密码直接 400 拒绝。
 - 密码比对使用常量时间比较，失败返回 401 并重新渲染登录页；会话 Cookie 名为 `GW_DIR_<接口 id 摘要>`，值为 HMAC-SHA256 签名的 `v1.<用户>.<过期时间>`，进程重启后失效。
-- **WebCrypto 只在安全上下文可用**：请通过 `https://` 或 `http://localhost` 打开目录页；用内网 IP + http 打开时页面会提示改用 https/localhost，不会降级为明文提交。
+- 加密不依赖 WebCrypto，所以内网 `http://192.168.x.x` 这类非安全上下文也能正常登录；整页只从本站加载脚本，CSP 为 `script-src 'self'`。
 
 > 该响应类型默认没有额外鉴权，等同于把配置指定的目录开放给能访问该端口的调用方；需要凭据时用 `directory.auth`，需要机器间调用时也可在端点级 `access` 上叠加令牌、Basic Auth 或 IP 白名单。生产环境仍应只绑定内网地址，并避免把含敏感信息的目录配置为共享根。
 

@@ -239,6 +239,7 @@ public class DirectoryRenderer implements BodyRenderer {
         templateContext.setVariable("errorMessage", errorMessage);
         templateContext.setVariable("contextPath", contextPath);
         templateContext.setVariable("scriptSrc", contextPath + "/gateway/directory-login.js");
+        templateContext.setVariable("vendorScriptSrc", contextPath + "/gateway/vendor/forge.min.js");
 
         String html = templateEngine.process("gateway/directory-login", templateContext);
         byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
