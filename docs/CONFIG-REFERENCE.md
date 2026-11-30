@@ -233,7 +233,9 @@ xml:
 - 目录追加 `?download=zip` 可下载 ZIP 包；ZIP 采用流式写出，不整体读入内存，内嵌路径保留相对目录结构。
 - `Content-Type` 按扩展名推断，文本类型会补 `charset`；中文文件名按 RFC 5987 编码。
 - 相对路径会与根目录拼接并规范化；`..` 越界、绝对路径、指向根目录外的软链接返回 403；路径不存在返回 404。
-- 文件支持单段 `Range`（206/416）、`ETag`/`Last-Modified` 与 `If-None-Match`/`If-Modified-Since`/`If-Range`（304），并返回 `Accept-Ranges: bytes`。
+- 支持断点续传式下载：响应带 `Accept-Ranges: bytes`，单段 `Range` 返回 206（三种写法都支持：`bytes=0-99`、`bytes=900-`、`bytes=-100`），不可满足返回 416 并带 `Content-Range: bytes */总长度`。
+- `ETag`/`Last-Modified` 支持 `If-None-Match`/`If-Modified-Since` 返回 304；`If-Range` 与当前 ETag/时间不匹配时退回整文件 200。
+- 多段 `Range`（如 `bytes=0-1,3-4`）按 416 处理，不生成 `multipart/byteranges`；`?download=zip` 是 chunked 流式打包，不支持 `Range`；上传是整文件流式写入，不支持分片续传（失败后重新上传整个文件）。
 - 目录信息实时读取，不缓存；文件按流输出，不整体读入内存。
 
 写操作（需要 `methods` 包含 `POST`）：

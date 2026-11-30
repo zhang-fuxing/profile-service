@@ -103,6 +103,7 @@ endpoints:
 - URL 无尾 `/` 先 302 补斜杠；目录有 `index-file`（默认 `index.html`）优先展示首页，否则列表。
 - 文件默认 `attachment`；`?download=false` inline，`?download=true` 强制下载，`?download=zip` 流式打包。
 - 支持单段 `Range`（206/416）、`ETag`/`Last-Modified`/304；`max-file-bytes`、`max-zip-bytes` 为 `0` 表示不限。
+- 断点续传只覆盖单段 `Range`：`bytes=a-b` / `a-` / `-n` 都支持，多段按 416（不拼 `multipart/byteranges`）；ZIP 是 chunked 流，不支持 Range；上传是整文件写入，不支持分片续传。
 - 隐藏文件直链 403；越界 403；超限 413；目录条目与 ZIP 文件数受 `max-entries` 限制。
 - 写操作：`upload`/`mkdir` 打开后路由 `methods` 必须含 `POST`；multipart 不带 `action` 默认按上传，`action=mkdir&name=...` 建目录，成功 303 回列表。
 - 页面上传走流式通道：`POST ?action=upload&filename=xxx`，body 就是文件字节。`DirectoryUploadRequest.isStreaming()` 命中时 `GatewayRequestContextFactory` **不读 body**（只记一条摘要），由 `DirectoryRenderer.storeStreamedFile` 写同目录临时文件再 move；因此大文件不受 `gateway.max-body-bytes` 限制，只受 `directory.max-upload-bytes`（0 不限，`SizeLimitedInputStream` 边读边计数，超限删临时文件并 413）。改这块时别再改成 `readAllBytes`/`getParts()`，否则大文件必然 OOM 或被 2 MB 挡掉。
