@@ -143,17 +143,132 @@
         .tools {
             display: flex;
             flex-wrap: wrap;
-            align-items: center;
-            gap: 10px;
+            align-items: flex-start;
+            gap: 14px;
             margin-bottom: 14px;
-            padding: 14px 16px;
+            padding: 16px;
             background: var(--panel);
             border: 1px solid var(--line);
             border-radius: 16px;
             box-shadow: var(--shadow);
         }
+        .upload-card {
+            display: flex;
+            flex: 1 1 420px;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 0;
+        }
+        .dropzone {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            padding: 24px 16px;
+            border: 2px dashed var(--line);
+            border-radius: 14px;
+            background: #fbfcff;
+            text-align: center;
+            cursor: pointer;
+            transition: border-color .15s ease, background .15s ease, transform .15s ease;
+        }
+        .dropzone:hover, .dropzone:focus-visible {
+            border-color: var(--brand);
+            background: var(--brand-soft);
+            outline: none;
+        }
+        .dropzone.dragover {
+            border-color: var(--brand);
+            background: var(--brand-soft);
+            transform: translateY(-1px);
+        }
+        .dz-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 40px;
+            height: 40px;
+            margin-bottom: 2px;
+            border-radius: 50%;
+            background: var(--brand-soft);
+            color: var(--brand);
+            font-size: 19px;
+        }
+        .dz-title { font-size: 13px; font-weight: 500; }
+        .dz-title em { color: var(--brand); font-style: normal; font-weight: 600; }
+        .dz-sub { font-size: 12px; color: var(--muted); }
+        .dz-sub kbd {
+            padding: 1px 5px;
+            border: 1px solid var(--line);
+            border-bottom-width: 2px;
+            border-radius: 5px;
+            background: var(--panel);
+            font: inherit;
+            font-size: 11px;
+        }
+        .visually-hidden {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            border: 0;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            white-space: nowrap;
+        }
+        .queue {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-height: 176px;
+            margin: 0;
+            padding: 0;
+            overflow: auto;
+            list-style: none;
+        }
+        .queue li {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 10px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--bg);
+            font-size: 12px;
+        }
+        .queue .qname {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .queue .qsize { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+        .queue .qdel {
+            flex: none;
+            padding: 2px 5px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--muted);
+            font-size: 14px;
+            line-height: 1;
+            cursor: pointer;
+        }
+        .queue .qdel:hover { background: rgba(192, 57, 43, .12); color: #c0392b; }
+        .upload-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .upload-actions .btn[disabled], .btn[disabled] { opacity: .5; cursor: not-allowed; filter: none; }
+        .mkdir-row {
+            display: flex;
+            flex: 0 1 auto;
+            align-items: center;
+            gap: 8px;
+            padding-top: 2px;
+        }
         .tool-form { display: flex; align-items: center; gap: 8px; }
-        .tool-form input[type="text"], .tool-form input[type="file"] {
+        .tool-form input[type="text"] {
             padding: 6px 10px;
             border: 1px solid var(--line);
             border-radius: 8px;
@@ -201,6 +316,9 @@
             tbody td { border-bottom-color: #242a37; }
             tbody tr:hover { background: #1e2431; }
             .alert { background: #332c16; border-color: #5c4a1d; color: #f0d38a; }
+            .dropzone { background: #1b202a; }
+            .dz-icon { background: #23304d; }
+            .dz-sub kbd { background: #232936; }
         }
     </style>
 </head>
@@ -240,17 +358,32 @@
     </div>
 
     <section th:if="${uploadEnabled or mkdirEnabled}" class="tools"
-             th:attr="data-action-url=${actionUrl}">
-        <form th:if="${uploadEnabled}" id="upload-form" class="tool-form">
-            <input type="file" id="upload-input" multiple/>
-            <button type="submit" class="btn" id="upload-submit">上传</button>
-            <span class="hint">
-                单文件上限 <span th:text="${maxUploadLabel}">不限</span>
-                <span th:if="${overwriteEnabled}">· 同名文件会被覆盖</span>
-            </span>
+             th:attr="data-action-url=${actionUrl}, data-max-upload-bytes=${maxUploadBytes}">
+        <form th:if="${uploadEnabled}" id="upload-form" class="upload-card" method="post"
+              enctype="multipart/form-data" th:attr="action=${actionUrl}">
+            <input type="hidden" name="action" value="upload"/>
+            <label class="dropzone" id="upload-dropzone">
+                <span class="dz-icon" aria-hidden="true">⬆</span>
+                <span class="dz-title">把文件拖到这里，或<em>点击选择文件</em></span>
+                <span class="dz-sub">
+                    也可以直接按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图或文件 ·
+                    单文件上限 <span th:text="${maxUploadLabel}">不限</span>
+                    <span th:if="${overwriteEnabled}"> · 同名文件会被覆盖</span>
+                </span>
+                <input type="file" id="upload-input" name="file" class="visually-hidden" multiple/>
+            </label>
+            <ul id="upload-queue" class="queue" hidden></ul>
+            <div class="upload-actions">
+                <button type="submit" class="btn" id="upload-submit" disabled>上传</button>
+                <button type="button" class="btn ghost" id="upload-clear" hidden>清空</button>
+                <span class="hint" id="upload-progress"></span>
+            </div>
         </form>
-        <form th:if="${mkdirEnabled}" id="mkdir-form" class="tool-form">
-            <input type="text" id="mkdir-name" maxlength="255" placeholder="新目录名" autocomplete="off"/>
+        <form th:if="${mkdirEnabled}" id="mkdir-form" class="mkdir-row" method="post"
+              th:attr="action=${actionUrl}">
+            <input type="hidden" name="action" value="mkdir"/>
+            <input type="text" id="mkdir-name" name="name" maxlength="255" placeholder="新目录名"
+                   autocomplete="off"/>
             <button type="submit" class="btn ghost">新建目录</button>
         </form>
         <p id="tool-message" class="tool-message" hidden></p>

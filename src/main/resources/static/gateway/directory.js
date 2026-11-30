@@ -1,6 +1,11 @@
 /**
  * 目录写操作：上传文件与新建目录。
  *
+ * 上传支持三种入口，最终都汇入同一个待上传队列：
+ * 1. 点击拖拽区选择文件；
+ * 2. 把文件拖进拖拽区；
+ * 3. 在页面上按 Ctrl+V 粘贴剪贴板里的文件（截图会按时间戳自动命名）。
+ *
  * 全部使用 fetch 提交 FormData（multipart/form-data），服务端成功返回 303 重定向到目录列表，
  * 失败返回统一 JSON 错误（ApiError），这里取 message 展示在工具栏下方。
  * 多文件按顺序逐个上传，避免单个请求体触发 gateway.max-body-bytes。
@@ -13,12 +18,20 @@
         return;
     }
     var actionUrl = section.getAttribute('data-action-url') || window.location.pathname;
+    var maxUploadBytes = parseInt(section.getAttribute('data-max-upload-bytes') || '0', 10) || 0;
     var messageBox = document.getElementById('tool-message');
     var uploadForm = document.getElementById('upload-form');
+    var dropzone = document.getElementById('upload-dropzone');
     var uploadInput = document.getElementById('upload-input');
     var uploadButton = document.getElementById('upload-submit');
+    var clearButton = document.getElementById('upload-clear');
+    var queueList = document.getElementById('upload-queue');
+    var progressLabel = document.getElementById('upload-progress');
     var mkdirForm = document.getElementById('mkdir-form');
     var mkdirInput = document.getElementById('mkdir-name');
+
+    var queue = [];
+    var uploading = false;
 
     function show(text, ok) {
         if (!messageBox) {
@@ -27,6 +40,153 @@
         messageBox.textContent = text;
         messageBox.className = 'tool-message ' + (ok ? 'ok' : 'error');
         messageBox.hidden = false;
+    }
+
+    function clearMessage() {
+        if (messageBox) {
+            messageBox.hidden = true;
+            messageBox.textContent = '';
+        }
+    }
+
+    function formatSize(bytes) {
+        if (!bytes && bytes !== 0) {
+            return '—';
+        }
+        var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        var value = bytes;
+        var index = 0;
+        while (value >= 1024 && index < units.length - 1) {
+            value = value / 1024;
+            index++;
+        }
+        var text = index === 0 ? String(Math.round(value)) : value.toFixed(value >= 10 ? 0 : 1);
+        return text + ' ' + units[index];
+    }
+
+    /** 与服务端 DirectoryRenderer 的命名规则保持一致的本地预清洗，服务端仍会再校验一次。 */
+    function sanitizeName(name) {
+        var cleaned = String(name || '')
+            .replace(/[\u0000-\u001f\u007f]/g, '')
+            .replace(/[\/\\:*?"<>|]/g, '_')
+            .replace(/^[\s.]+/, '')
+            .replace(/[\s.]+$/, '');
+        return cleaned || 'file';
+    }
+
+    function imageExtension(type) {
+        switch (type) {
+            case 'image/jpeg':
+                return 'jpg';
+            case 'image/gif':
+                return 'gif';
+            case 'image/webp':
+                return 'webp';
+            case 'image/svg+xml':
+                return 'svg';
+            default:
+                return 'png';
+        }
+    }
+
+    function pad(value) {
+        return value < 10 ? '0' + value : String(value);
+    }
+
+    /** 剪贴板里的截图往往叫 image.png 或没有名字，这里按时间戳重命名，避免互相覆盖。 */
+    function nameForPastedFile(file) {
+        var hasName = file.name && file.name !== 'image.png' && file.name !== 'blob';
+        if (hasName) {
+            return sanitizeName(file.name);
+        }
+        var now = new Date();
+        var stamp = ''
+            + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate())
+            + '-' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+        var type = file.type || '';
+        var ext = type.indexOf('image/') === 0 ? imageExtension(type) : 'bin';
+        return 'paste-' + stamp + '.' + ext;
+    }
+
+    function renderQueue() {
+        if (!queueList || !uploadButton) {
+            return;
+        }
+        queueList.textContent = '';
+        queue.forEach(function (item, index) {
+            var row = document.createElement('li');
+            var name = document.createElement('span');
+            name.className = 'qname';
+            name.textContent = item.name;
+            name.title = item.name;
+            var size = document.createElement('span');
+            size.className = 'qsize';
+            size.textContent = formatSize(item.file.size);
+            var remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'qdel';
+            remove.setAttribute('aria-label', '移除 ' + item.name);
+            remove.textContent = '✕';
+            remove.disabled = uploading;
+            remove.addEventListener('click', function () {
+                queue.splice(index, 1);
+                renderQueue();
+            });
+            row.appendChild(name);
+            row.appendChild(size);
+            row.appendChild(remove);
+            queueList.appendChild(row);
+        });
+        queueList.hidden = queue.length === 0;
+        if (clearButton) {
+            clearButton.hidden = queue.length === 0 || uploading;
+        }
+        uploadButton.disabled = uploading || queue.length === 0;
+        uploadButton.textContent = uploading ? '上传中…' : (queue.length > 1 ? '上传 ' + queue.length + ' 个文件' : '上传');
+    }
+
+    /** 把 File 列表加进队列；粘贴来源会按时间戳重命名截图，其余按原文件名清洗。 */
+    function addFiles(fileList, fromPaste) {
+        if (uploading) {
+            show('正在上传，请稍候再添加文件', false);
+            return;
+        }
+        var added = 0;
+        var skippedSize = 0;
+        var skippedDuplicate = 0;
+        Array.prototype.slice.call(fileList || []).forEach(function (file) {
+            if (!file) {
+                return;
+            }
+            if (maxUploadBytes > 0 && file.size > maxUploadBytes) {
+                skippedSize++;
+                return;
+            }
+            var name = fromPaste ? nameForPastedFile(file) : sanitizeName(file.name);
+            var duplicate = queue.some(function (item) {
+                return item.name === name && item.file.size === file.size;
+            });
+            if (duplicate) {
+                skippedDuplicate++;
+                return;
+            }
+            queue.push({name: name, file: file});
+            added++;
+        });
+        renderQueue();
+        if (added > 0) {
+            clearMessage();
+        }
+        var notes = [];
+        if (skippedSize > 0) {
+            notes.push(skippedSize + ' 个文件超过单文件上限 ' + formatSize(maxUploadBytes));
+        }
+        if (skippedDuplicate > 0) {
+            notes.push(skippedDuplicate + ' 个同名文件已在队列中');
+        }
+        if (notes.length > 0) {
+            show(notes.join('；') + (added > 0 ? '，其余已加入队列' : ''), false);
+        }
     }
 
     function postForm(formData) {
@@ -52,30 +212,145 @@
         });
     }
 
+    function uploadQueue() {
+        if (!uploadForm || uploading || queue.length === 0) {
+            return;
+        }
+        var total = queue.length;
+        uploading = true;
+        renderQueue();
+        var chain = Promise.resolve();
+        var done = 0;
+        queue.forEach(function (item) {
+            chain = chain.then(function () {
+                if (progressLabel) {
+                    progressLabel.textContent = '正在上传 ' + (done + 1) + '/' + total + '：' + item.name;
+                }
+                var data = new FormData();
+                data.append('action', 'upload');
+                data.append('file', item.file, item.name);
+                return postForm(data).then(function () {
+                    done++;
+                });
+            });
+        });
+        chain.then(function () {
+            uploading = false;
+            if (progressLabel) {
+                progressLabel.textContent = '已上传 ' + total + ' 个文件';
+            }
+            window.location.reload();
+        }).catch(function (error) {
+            uploading = false;
+            // 失败的条目留在队列里，便于重试
+            queue = queue.slice(done);
+            renderQueue();
+            if (progressLabel) {
+                progressLabel.textContent = done > 0 ? '已上传 ' + done + '/' + total + '，其余未完成' : '';
+            }
+            show(error.message, false);
+        });
+    }
+
     if (uploadForm) {
+        uploadInput.addEventListener('change', function () {
+            addFiles(uploadInput.files);
+            // 清空原生选择，保证再次选择同一个文件也能触发 change
+            uploadInput.value = '';
+        });
+
         uploadForm.addEventListener('submit', function (event) {
             event.preventDefault();
-            var files = uploadInput && uploadInput.files ? Array.prototype.slice.call(uploadInput.files) : [];
-            if (!files.length) {
+            if (!queue.length) {
                 show('请选择要上传的文件', false);
                 return;
             }
-            uploadButton.disabled = true;
-            var chain = Promise.resolve();
-            files.forEach(function (file) {
-                chain = chain.then(function () {
-                    var data = new FormData();
-                    data.append('action', 'upload');
-                    data.append('file', file, file.name);
-                    return postForm(data);
+            uploadQueue();
+        });
+
+        if (clearButton) {
+            clearButton.addEventListener('click', function () {
+                if (uploading) {
+                    return;
+                }
+                queue = [];
+                renderQueue();
+                if (progressLabel) {
+                    progressLabel.textContent = '';
+                }
+                clearMessage();
+            });
+        }
+
+        if (dropzone) {
+            ['dragenter', 'dragover'].forEach(function (type) {
+                dropzone.addEventListener(type, function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.dataTransfer) {
+                        event.dataTransfer.dropEffect = 'copy';
+                    }
+                    dropzone.classList.add('dragover');
                 });
             });
-            chain.then(function () {
-                window.location.reload();
-            }).catch(function (error) {
-                show(error.message, false);
-                uploadButton.disabled = false;
+            ['dragleave', 'dragend'].forEach(function (type) {
+                dropzone.addEventListener(type, function (event) {
+                    event.preventDefault();
+                    // 只在真正离开拖拽区时去掉高亮，子元素间移动不闪烁
+                    if (event.target === dropzone || !dropzone.contains(event.relatedTarget)) {
+                        dropzone.classList.remove('dragover');
+                    }
+                });
             });
+            dropzone.addEventListener('drop', function (event) {
+                event.preventDefault();
+                event.stopPropagation();
+                dropzone.classList.remove('dragover');
+                if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
+                    addFiles(event.dataTransfer.files);
+                }
+            });
+        }
+
+        // 拖到页面其它位置时不要让浏览器直接打开文件，提示用户拖进上传区
+        document.addEventListener('dragover', function (event) {
+            if (event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') >= 0) {
+                event.preventDefault();
+            }
+        });
+        document.addEventListener('drop', function (event) {
+            if (dropzone && dropzone.contains(event.target)) {
+                return;
+            }
+            event.preventDefault();
+            show('请把文件拖到上传区域的虚线框内', false);
+        });
+
+        // 剪贴板上传：截图 / 从文件管理器复制的文件
+        document.addEventListener('paste', function (event) {
+            if (!event.clipboardData) {
+                return;
+            }
+            var files = event.clipboardData.files;
+            if (files && files.length) {
+                event.preventDefault();
+                addFiles(files, true);
+                return;
+            }
+            var items = event.clipboardData.items || [];
+            var fromItems = [];
+            for (var i = 0; i < items.length; i++) {
+                if (items[i].kind === 'file') {
+                    var file = items[i].getAsFile();
+                    if (file) {
+                        fromItems.push(file);
+                    }
+                }
+            }
+            if (fromItems.length) {
+                event.preventDefault();
+                addFiles(fromItems, true);
+            }
         });
     }
 
@@ -97,4 +372,6 @@
             });
         });
     }
+
+    renderQueue();
 })();

@@ -685,8 +685,22 @@ class GatewayIntegrationTest {
         assertTrue(listing.body().contains("id=\"mkdir-form\""), "开启 mkdir 后列表页应出现新建目录表单");
         assertTrue(listing.body().contains("data-action-url=\"/test/share-write/\""), listing.body());
         assertTrue(listing.body().contains("/gateway/directory.js"));
+        assertTrue(listing.body().contains("id=\"upload-dropzone\""), "上传区应为可拖拽的 dropzone");
+        assertTrue(listing.body().contains("<kbd>V</kbd>"), "上传区应提示 Ctrl+V 粘贴上传");
+        assertTrue(listing.body().contains("data-max-upload-bytes=\"0\""),
+                "上传区应把单文件上限下发给前端预校验（0 表示不限）");
         assertTrue(listing.headers().firstValue("Content-Security-Policy").orElse("")
                 .contains("script-src 'self'"));
+
+        HttpResponse<String> script = exchange("GET", "/gateway/directory.js", Map.of(), null);
+        assertEquals(200, script.statusCode());
+        assertTrue(script.body().contains("addEventListener('paste'"), "目录脚本应支持剪贴板粘贴上传");
+        assertTrue(script.body().contains("'drop'") || script.body().contains("\"drop\""),
+                "目录脚本应支持拖拽上传");
+
+        HttpResponse<String> readOnly = exchange("GET", "/test/share/", Map.of(), null);
+        assertEquals(200, readOnly.statusCode());
+        assertFalse(readOnly.body().contains("id=\"upload-dropzone\""), "只读目录不应出现上传区");
 
         HttpResponse<String> denied = exchangeMultipart("/test/share/", "file", "blocked.txt",
                 "no\n".getBytes(StandardCharsets.UTF_8));

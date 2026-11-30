@@ -83,6 +83,7 @@ response:
 - 隐藏文件直链 403；`..`/绝对路径/目录外软链接 403；超过 `max-file-bytes`/`max-zip-bytes` 413。
 - `max-entries` 同时限制列表和 ZIP 文件数。
 - 写操作都是 POST：multipart（不带 `action` 默认按上传）/ `action=upload` / `action=mkdir&name=...` / `action=logout`；成功 303 回列表。名称会去掉浏览器路径前缀，再拒绝分隔符、Windows 保留名、隐藏前缀（`show-hidden=false`）。
+- 列表页上传区是 dropzone：点击选择、拖拽、`Ctrl+V` 粘贴都进同一个队列（拖拽/粘贴在 `directory.js` 里，纯前端，不新增端点）；粘贴的截图按 `paste-yyyyMMdd-HHmmss.png` 命名，队列可逐个移除，提交仍是一个文件一个请求。
 - 登录页由 `DirectoryAuthService` 下发 RSA 公钥（SPKI Base64），浏览器用内置 node-forge（`static/gateway/vendor/forge.min.js`，BSD-3-Clause）以 `RSA-OAEP`+`SHA-256` 加密；服务端必须显式设置 OAEP 参数（`MGF1ParameterSpec.SHA256`），否则 SunJCE 默认 MGF1 是 SHA-1，与前端不兼容。
 - 目录会话 Cookie `GW_DIR_<id 摘要>` 是 HMAC-SHA256 签名的 `v1.<用户>.<过期>`，HttpOnly + SameSite=Strict，path 为路由前缀；重启即失效，不落存储。明文密码提交返回 400 `DIRECTORY_PASSWORD_NOT_ENCRYPTED`。
 - 不用 WebCrypto（`crypto.subtle` 只在安全上下文可用，内网 http 会缺失）；forge 是纯 JS，`http://192.168.x.x` 也能加密登录。
