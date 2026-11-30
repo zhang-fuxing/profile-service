@@ -111,6 +111,7 @@ endpoints:
 - 新建目录弹窗 `#mkdir-dialog` 走 `URLSearchParams` 提交 `action=mkdir`，支持多级写法；两个弹窗都用原生 `<dialog>`，脚本在 `directory.js`，CSP 下不能写内联脚本。
 - 目录登录：`auth.username`/`auth.password` 成对配置才生效；密码由浏览器端 node-forge（`static/gateway/vendor/forge.min.js`）用 `RSA-OAEP-SHA256` 加密，服务端 `DirectoryAuthService` 用显式 `OAEPParameterSpec(MGF1ParameterSpec.SHA256)` 解密（默认 MGF1 是 SHA-1，会解不开）。
 - 不要改用 WebCrypto：`crypto.subtle` 只在 https/localhost 等安全上下文存在，内网 http 会拿不到；forge 是纯 JS，无此限制。vendor 文件不要手改，升级时整体替换并保留 `forge.LICENSE.txt`。
+- 同类坑：`navigator.clipboard` 也只在安全上下文存在。前端统一用 `window.GatewayUI.copy()`（`admin-common.js`，内部 `execCommand('copy')` 兜底），不要直接调 `navigator.clipboard`，否则 Linux + http + IP 部署后「复制路径」点了没反应。
 - 会话 Cookie `GW_DIR_<摘要>`（HttpOnly/SameSite=Strict/path=路由前缀），HMAC 签名不落存储；页面 CSP 为 `script-src 'self'`，脚本只能放 `static/gateway/`。
 
 ## 访问控制要点

@@ -72,6 +72,8 @@
 
 「鉴权」指 `admin-token` 非空时校验请求头 `X-Admin-Token` 或会话 Cookie；`admin-token` 为空时不校验。配置文件写回采用临时文件替换，reload 失败时自动恢复原内容。
 
+管理台页面里的「复制路径」「复制 YAML」不依赖 `navigator.clipboard`：只有 https/localhost 才有这个 API，内网 http + IP 访问时脚本会退回 `document.execCommand('copy')`；两条路都失败才会提示手动复制。
+
 ## 2. 接口文件
 
 ```yaml

@@ -89,6 +89,7 @@ response:
 - 目录会话 Cookie `GW_DIR_<id 摘要>` 是 HMAC-SHA256 签名的 `v1.<用户>.<过期>`，HttpOnly + SameSite=Strict，path 为路由前缀；重启即失效，不落存储。明文密码提交返回 400 `DIRECTORY_PASSWORD_NOT_ENCRYPTED`。
 - 不用 WebCrypto（`crypto.subtle` 只在安全上下文可用，内网 http 会缺失）；forge 是纯 JS，`http://192.168.x.x` 也能加密登录。
 - 目录页/登录页 CSP 为 `script-src 'self'`，脚本必须放 `static/gateway/*.js`，不能写内联 `<script>`。
+- 安全上下文限制不只影响 WebCrypto：`navigator.clipboard` 同样只在 https/localhost 存在，管理台的复制功能一律走 `GatewayUI.copy()`（execCommand 兜底），否则 http + IP 部署时点击无反应。
 
 ## 访问控制
 

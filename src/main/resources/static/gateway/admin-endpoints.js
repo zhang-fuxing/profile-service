@@ -238,7 +238,11 @@
     if (copy) {
       event.stopPropagation();
       var text = location.origin + copy.getAttribute('data-copy');
-      if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { ui.toast('已复制：' + text); });
+      ui.copy(text).then(function () {
+        ui.toast('已复制：' + text);
+      }).catch(function () {
+        ui.showMessage('浏览器不允许访问剪贴板，请手动选中复制：' + text);
+      });
       return;
     }
     var row = event.target.closest('tr.item');

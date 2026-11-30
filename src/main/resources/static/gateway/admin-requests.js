@@ -153,9 +153,12 @@
     if (row) showRequest(row.getAttribute('data-req'));
   });
   els.reqCopy.addEventListener('click', function () {
-    if (navigator.clipboard && state.yaml) {
-      navigator.clipboard.writeText(state.yaml).then(function () { ui.toast('回放配置已复制到剪贴板'); });
-    }
+    if (!state.yaml) return;
+    ui.copy(state.yaml).then(function () {
+      ui.toast('回放配置已复制到剪贴板');
+    }).catch(function () {
+      ui.showMessage('浏览器不允许访问剪贴板，请手动选中复制回放配置');
+    });
   });
 
   ui.init();

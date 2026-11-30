@@ -83,6 +83,58 @@
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
   }
 
+  /**
+   * 复制文本到剪贴板，返回 Promise。
+   *
+   * navigator.clipboard 只在安全上下文（https / localhost）才有，内网 http + IP 部署时是 undefined，
+   * 所以必须保留 document.execCommand('copy') 兜底，否则 Linux 上用 http 访问管理台会「点了没反应」。
+   * 两条路径都失败时 reject，由调用方提示用户手动复制。
+   */
+  function copyText(text) {
+    var value = String(text == null ? '' : text);
+    return new Promise(function (resolve, reject) {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(value).then(resolve, function () {
+          if (legacyCopy(value)) {
+            resolve();
+          } else {
+            reject(new Error('copy-failed'));
+          }
+        });
+        return;
+      }
+      if (legacyCopy(value)) {
+        resolve();
+      } else {
+        reject(new Error('copy-failed'));
+      }
+    });
+  }
+
+  /** 兼容非安全上下文的复制：借一个不可见的只读 textarea 选中后执行 copy 命令。 */
+  function legacyCopy(value) {
+    var area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', 'readonly');
+    area.style.position = 'fixed';
+    area.style.top = '0';
+    area.style.left = '-9999px';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    var copied = false;
+    try {
+      area.focus();
+      area.select();
+      area.setSelectionRange(0, value.length);
+      copied = document.execCommand('copy');
+    } catch (ignored) {
+      copied = false;
+    } finally {
+      document.body.removeChild(area);
+    }
+    return copied;
+  }
+
   async function health() {
     var pill = document.getElementById('health');
     var label = document.getElementById('health-text');
@@ -131,6 +183,7 @@
     api: api,
     headers: headers,
     toast: toast,
+    copy: copyText,
     showError: showError,
     showMessage: showMessage,
     health: health,

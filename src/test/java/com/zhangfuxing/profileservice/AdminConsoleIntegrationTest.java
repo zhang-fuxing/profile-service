@@ -75,6 +75,30 @@ class AdminConsoleIntegrationTest {
     }
 
     @Test
+    void copyHelperFallsBackWhenClipboardApiIsUnavailable() throws Exception {
+        HttpClient client = HttpClient.newHttpClient();
+
+        // navigator.clipboard 只在安全上下文存在，内网 http 部署时必须走 execCommand 兜底
+        HttpResponse<String> common = client.send(HttpRequest.newBuilder(
+                        URI.create("http://127.0.0.1:" + port + "/gateway/admin-common.js"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertEquals(200, common.statusCode());
+        assertTrue(common.body().contains("isSecureContext"), "复制应判断是否安全上下文");
+        assertTrue(common.body().contains("execCommand('copy')"), "复制应保留 execCommand 兜底");
+        assertTrue(common.body().contains("copy: copyText"), "复制工具应通过 GatewayUI.copy 暴露");
+
+        for (String asset : new String[]{"admin-endpoints.js", "admin-requests.js"}) {
+            HttpResponse<String> script = client.send(HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + port + "/gateway/" + asset))
+                    .GET().build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            assertEquals(200, script.statusCode());
+            assertTrue(script.body().contains("ui.copy("), asset + " 应使用统一复制工具");
+            assertFalse(script.body().contains("navigator.clipboard.writeText"),
+                    asset + " 不应直接调用 navigator.clipboard");
+        }
+    }
+
+    @Test
     void adminApiRequiresToken() throws Exception {
         HttpResponse<String> unauthorized = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(401, unauthorized.statusCode());
