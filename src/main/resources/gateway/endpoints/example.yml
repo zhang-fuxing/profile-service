@@ -210,8 +210,8 @@ endpoints:
   # 使用时取消下面注释并确保 ./shared 目录存在；路径必须以 /** 结尾。
   # - id: share-files
   #   path: /api/v1/share/**
-  #   methods: [GET]
-  #   description: 浏览并下载 ./shared 下的文件
+  #   methods: [GET, POST]          # 需要上传/新建目录/登录时必须有 POST
+  #   description: 浏览、上传并下载 ./shared 下的文件
   #   tags: [share]
   #   response:
   #     type: directory
@@ -224,6 +224,14 @@ endpoints:
   #       zip: true
   #       max-file-bytes: 0
   #       max-zip-bytes: 0
+  #       upload: true              # 允许上传文件
+  #       mkdir: true               # 允许新建目录
+  #       max-upload-bytes: 10485760
+  #       overwrite: false          # 同名文件默认 409，改为 true 才覆盖
+  #       auth:                     # 不配置即公开；密码由浏览器 RSA 加密后提交
+  #         username: demo
+  #         password: change-me
+  #         session-ttl-minutes: 120
   #   access:
   #     token: change-me
   #     header: X-Access-Token

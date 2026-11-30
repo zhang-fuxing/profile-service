@@ -43,7 +43,8 @@ $env:JAVA_HOME='D:\env\java\17'
 | 配置 | `config/EndpointConfigLoader`、`EndpointDefinition`、`ResponseDefinition`、`support/ConfigValidator` |
 | 管理台页面 | `web/AdminPageController`、`templates/gateway/pages/*.html`、`static/gateway/admin-*.js` |
 | 管理 API | `web/GatewayAdminController`；认证 `GatewayAdminAuthFilter`、`AdminAuthService` |
-| 目录共享 | `DirectoryDefinition`、`render/DirectoryRenderer`、`templates/gateway/directory.html` |
+| 目录共享 | `DirectoryDefinition`、`render/DirectoryRenderer`、`render/DirectoryAuthService`、`templates/gateway/directory.html`、`directory-login.html` |
+| 目录写操作 | `DirectoryRenderer.handleWrite`（上传/新建目录） + `static/gateway/directory.js` |
 | 访问控制 | `AccessDefinition`、`core/EndpointAccessGuard` |
 | 配置历史/导入 | `EndpointConfigFileService`、`admin/SpecImporter` |
 | 录制/回放/断言 | `RequestRecorder`、`RequestArchive`、`admin/RequestReplayService`、`admin/ResponseAssertionEvaluator` |
@@ -103,6 +104,10 @@ endpoints:
 - 文件默认 `attachment`；`?download=false` inline，`?download=true` 强制下载，`?download=zip` 流式打包。
 - 支持单段 `Range`（206/416）、`ETag`/`Last-Modified`/304；`max-file-bytes`、`max-zip-bytes` 为 `0` 表示不限。
 - 隐藏文件直链 403；越界 403；超限 413；目录条目与 ZIP 文件数受 `max-entries` 限制。
+- 写操作：`upload`/`mkdir` 打开后路由 `methods` 必须含 `POST`；multipart 不带 `action` 默认按上传，`action=mkdir&name=...` 建目录，成功 303 回列表。
+- 上传名称会去掉浏览器带的目录前缀，再拒绝分隔符/保留名/隐藏前缀；软链接目标一律 403。
+- 目录登录：`auth.username`/`auth.password` 成对配置才生效；密码由浏览器 WebCrypto `RSA-OAEP-SHA256` 加密，服务端 `DirectoryAuthService` 用显式 `OAEPParameterSpec(MGF1ParameterSpec.SHA256)` 解密（默认 MGF1 是 SHA-1，会解不开）。
+- 会话 Cookie `GW_DIR_<摘要>`（HttpOnly/SameSite=Strict/path=路由前缀），HMAC 签名不落存储；页面 CSP 为 `script-src 'self'`，脚本只能放 `static/gateway/`。
 
 ## 访问控制要点
 
@@ -124,6 +129,9 @@ endpoints:
 - 集成测试用 `@SpringBootTest(webEnvironment=RANDOM_PORT)` + `HttpClient`；管理 API 测试带 `X-Admin-Token`。
 - 可写配置测试用临时目录和 `gateway.endpoint-files` 动态属性；`FileSystemResource` 才可写，classpath 只读。
 - 目录安全/隐藏/Range/ZIP 断言要覆盖真实文件；中文文件名按 RFC 5987 编码。
+- 目录写操作用例把 `directory.path` 指向 `./target/xxx`，在 `@BeforeEach` 重建目录，避免把上传文件写进 `src/test/resources`。
+- 目录登录用例从登录页 HTML 里取 `data-public-key`，用 Java `Cipher`（OAEP + `MGF1ParameterSpec.SHA256`）模拟浏览器加密，再带返回的 `Set-Cookie` 访问。
+- 前端加密只依赖 `crypto.subtle`（安全上下文）；用内网 IP + http 打开时登录页会提示，不做明文降级。
 - 录制页重放不会带回被打码的 `Authorization`/`Cookie`，安全端点重放会 401；这不是 bug。
 - SpEL 表达式内不能出现 `}`，否则占位符提前结束。
 - 配置保存出现 `CONFIG_RELOAD_FAILED` 时看是否新配置与当前其他文件冲突；保存服务会回滚原文件。

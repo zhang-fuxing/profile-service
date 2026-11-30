@@ -54,8 +54,10 @@ GatewayHandlerMapping
 
 注意事项：
 
-- 渲染器不要自行决定访问控制；`access` 已在 Executor 之前执行。
+- 渲染器不要自行决定访问控制；`access` 已在 Executor 之前执行。唯一例外是目录自身的登录（`directory.auth`），由 `DirectoryRenderer` 在读写前用 `DirectoryAuthService` 校验，因为它需要渲染登录页与签发目录会话。
 - `response.setStatus` 只在特殊语义（如 Range 206、304、重定向）覆盖；普通响应沿用配置状态。
+- 目录的 POST 写操作也走同一渲染器：`action=upload|mkdir|login|logout`，成功后统一 303 回列表，失败抛 `GatewayException` 交给 `GatewayErrorWriter`。
+- 目录页与登录页受 CSP 限制（`script-src 'self'`），新增交互请放 `static/gateway/*.js`，不要写内联脚本。
 - 文件/目录流式输出时不要整体读入内存；注意 HEAD 跳过响应体。
 - `Content-Length`、`Content-Type`、`Content-Disposition` 的编码（中文 RFC 5987）统一走现有辅助类。
 

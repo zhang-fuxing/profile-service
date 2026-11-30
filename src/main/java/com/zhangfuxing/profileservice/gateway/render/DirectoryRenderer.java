@@ -1,9 +1,11 @@
 package com.zhangfuxing.profileservice.gateway.render;
 
+import com.zhangfuxing.profileservice.gateway.model.DirectoryAuthDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ResponseDefinition;
 import com.zhangfuxing.profileservice.gateway.request.GatewayRequestContext;
 import com.zhangfuxing.profileservice.gateway.request.PlaceholderResolver;
+import com.zhangfuxing.profileservice.gateway.request.UploadedFile;
 import com.zhangfuxing.profileservice.gateway.support.GatewayException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -20,11 +22,14 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.text.Collator;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -37,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -49,6 +55,10 @@ import java.util.zip.ZipOutputStream;
  *
  * <p>文件响应支持单段 Range、ETag/Last-Modified/304；安全边界为：只接受文件系统路径，
  * 相对路径会与根目录拼接后规范化，越界、绝对路径、以及指向根目录外的软链接一律返回 403。</p>
+ *
+ * <p>可选的写操作（POST）：{@code action=upload} 接收 multipart 文件写入当前目录，
+ * {@code action=mkdir} 新建子目录，{@code action=login}/{@code action=logout} 处理目录登录会话。
+ * 配置 {@code directory.auth} 后，浏览、下载与写操作都要求有效会话；密码由浏览器 RSA 加密后提交。</p>
  */
 @Component
 public class DirectoryRenderer implements BodyRenderer {
@@ -57,13 +67,31 @@ public class DirectoryRenderer implements BodyRenderer {
 
     private static final Range INVALID_RANGE = new Range(-1, -1);
 
+    static final String ACTION_LOGIN = "login";
+
+    static final String ACTION_LOGOUT = "logout";
+
+    static final String ACTION_UPLOAD = "upload";
+
+    static final String ACTION_MKDIR = "mkdir";
+
+    private static final Set<String> WINDOWS_RESERVED = Set.of(
+            "con", "prn", "aux", "nul",
+            "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+            "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9");
+
     private final PlaceholderResolver placeholderResolver;
 
     private final TemplateEngine templateEngine;
 
-    public DirectoryRenderer(PlaceholderResolver placeholderResolver, TemplateEngine templateEngine) {
+    private final DirectoryAuthService authService;
+
+    public DirectoryRenderer(PlaceholderResolver placeholderResolver,
+                             TemplateEngine templateEngine,
+                             DirectoryAuthService authService) {
         this.placeholderResolver = placeholderResolver;
         this.templateEngine = templateEngine;
+        this.authService = authService;
     }
 
     @Override
@@ -86,8 +114,29 @@ public class DirectoryRenderer implements BodyRenderer {
         }
         String location = placeholderResolver.render(directory.getPath(), context);
         Path root = resolveRoot(location);
+        boolean post = isPost(context.request());
+        String action = action(context);
+
+        if (post && ACTION_LOGIN.equals(action)) {
+            handleLogin(directory, context, response);
+            return;
+        }
+        if (post && ACTION_LOGOUT.equals(action)) {
+            handleLogout(context, response);
+            return;
+        }
+
+        // 认证先于路径解析，避免未登录时通过 404/403 探测目录内是否存在某个路径。
+        if (directory.isAuthConfigured() && !isAuthenticated(directory, context)) {
+            if (post) {
+                throw new GatewayException(401, "DIRECTORY_UNAUTHORIZED", "该共享目录需要登录后操作");
+            }
+            renderLogin(context, response, null, 200);
+            return;
+        }
+
         Path target = resolveTarget(root, relativePath(context));
-        if (!Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             throw new GatewayException(404, "DIRECTORY_NOT_FOUND", "共享目录中不存在该路径");
         }
         Path real = toRealPath(target, root);
@@ -95,6 +144,12 @@ public class DirectoryRenderer implements BodyRenderer {
             throw new GatewayException(403, "DIRECTORY_TRAVERSAL", "禁止访问共享目录之外的路径");
         }
         rejectHiddenPath(root, real, directory);
+
+        if (post) {
+            handleWrite(directory, context, response, root, real);
+            return;
+        }
+
         if (Files.isDirectory(real)) {
             renderDirectory(directory, definition, context, response, root, real);
             return;
@@ -104,6 +159,275 @@ public class DirectoryRenderer implements BodyRenderer {
             return;
         }
         throw new GatewayException(404, "DIRECTORY_NOT_FOUND", "该路径不是可访问的文件或目录");
+    }
+
+    private boolean isPost(HttpServletRequest request) {
+        return "POST".equalsIgnoreCase(request.getMethod());
+    }
+
+    private boolean isAuthenticated(DirectoryDefinition directory, GatewayRequestContext context) {
+        return authService.sessionUser(context.request(), context.endpoint().getId(), directory.getAuth()) != null;
+    }
+
+    /** 写操作与登录通过表单字段 action 区分，兼容 query 传参；multipart 未声明 action 时按上传处理。 */
+    private String action(GatewayRequestContext context) {
+        String value = context.form().get("action");
+        if (value == null || value.isBlank()) {
+            value = context.query().get("action");
+        }
+        if (value == null || value.isBlank()) {
+            String contentType = context.request().getContentType();
+            if (contentType != null
+                    && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/form-data")) {
+                return ACTION_UPLOAD;
+            }
+            return "";
+        }
+        return value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * 目录登录：只接受 RSA 加密后的密码（字段 password + password-algorithm），
+     * 明文密码一律拒绝，避免密码出现在网络与访问日志中。
+     */
+    private void handleLogin(DirectoryDefinition directory,
+                             GatewayRequestContext context,
+                             HttpServletResponse response) throws IOException {
+        DirectoryAuthDefinition auth = directory.getAuth();
+        if (auth == null || !auth.isConfigured()) {
+            throw new GatewayException(400, "DIRECTORY_AUTH_NOT_REQUIRED",
+                    "该共享目录未配置访问凭据，无需登录");
+        }
+        String algorithm = context.form().get("password-algorithm");
+        if (algorithm == null
+                || !DirectoryAuthService.PASSWORD_ALGORITHM.equals(algorithm.trim().toLowerCase(Locale.ROOT))) {
+            throw new GatewayException(400, "DIRECTORY_PASSWORD_NOT_ENCRYPTED",
+                    "密码必须使用前端 RSA 加密提交，请刷新登录页后重试");
+        }
+        String username = context.form().get("username");
+        username = username == null ? "" : username.trim();
+        String password = authService.decryptPassword(context.form().get("password"));
+        if (!authService.credentialsMatch(auth, username, password)) {
+            sleepQuietly();
+            renderLogin(context, response, "用户名或密码不正确", 401);
+            return;
+        }
+        authService.writeSessionCookie(response, context.request(), context.endpoint().getId(),
+                username, auth, context.endpoint().getPath());
+        redirect(response, currentUrl(context));
+    }
+
+    private void handleLogout(GatewayRequestContext context,
+                              HttpServletResponse response) {
+        authService.clearSessionCookie(response, context.request(), context.endpoint().getId(),
+                context.endpoint().getPath());
+        redirect(response, directoryUrl(context));
+    }
+
+    private void renderLogin(GatewayRequestContext context,
+                             HttpServletResponse response,
+                             String errorMessage,
+                             int status) throws IOException {
+        String contextPath = context.request().getContextPath();
+        Context templateContext = new Context(Locale.SIMPLIFIED_CHINESE);
+        templateContext.setVariable("pageTitle", "需要登录 · " + context.endpoint().getId());
+        templateContext.setVariable("endpointId", context.endpoint().getId());
+        templateContext.setVariable("targetPath", requestPath(context.request()));
+        templateContext.setVariable("actionUrl", currentUrl(context));
+        templateContext.setVariable("publicKey", authService.publicKeyBase64());
+        templateContext.setVariable("passwordAlgorithm", DirectoryAuthService.PASSWORD_ALGORITHM);
+        templateContext.setVariable("errorMessage", errorMessage);
+        templateContext.setVariable("contextPath", contextPath);
+        templateContext.setVariable("scriptSrc", contextPath + "/gateway/directory-login.js");
+
+        String html = templateEngine.process("gateway/directory-login", templateContext);
+        byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
+        response.setStatus(status);
+        response.setContentType("text/html;charset=UTF-8");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("X-Frame-Options", "DENY");
+        response.setHeader("Content-Security-Policy", pageCsp());
+        response.setContentLength(bytes.length);
+        if (!isHead(context.request())) {
+            response.getOutputStream().write(bytes);
+        }
+    }
+
+    private void handleWrite(DirectoryDefinition directory,
+                             GatewayRequestContext context,
+                             HttpServletResponse response,
+                             Path root,
+                             Path real) throws IOException {
+        if (!Files.isDirectory(real)) {
+            throw new GatewayException(400, "DIRECTORY_NOT_DIRECTORY", "只能在目录内上传文件或新建子目录");
+        }
+        String action = action(context);
+        switch (action) {
+            case ACTION_UPLOAD -> uploadFiles(directory, context, root, real);
+            case ACTION_MKDIR -> createDirectory(directory, context, root, real);
+            default -> throw new GatewayException(400, "DIRECTORY_ACTION_UNSUPPORTED",
+                    "未知操作，支持 action=upload / mkdir / login / logout");
+        }
+        redirect(response, directoryUrl(context));
+    }
+
+    private void uploadFiles(DirectoryDefinition directory,
+                             GatewayRequestContext context,
+                             Path root,
+                             Path dir) throws IOException {
+        if (!directory.isUpload()) {
+            throw new GatewayException(403, "DIRECTORY_UPLOAD_DISABLED", "该共享目录不允许上传文件");
+        }
+        Map<String, UploadedFile> files = context.files();
+        if (files.isEmpty()) {
+            throw new GatewayException(400, "DIRECTORY_UPLOAD_EMPTY",
+                    "没有收到上传文件（请求需为 multipart/form-data 并包含文件字段）");
+        }
+        for (UploadedFile file : files.values()) {
+            storeUploadedFile(directory, root, dir, file);
+        }
+    }
+
+    private void storeUploadedFile(DirectoryDefinition directory,
+                                   Path root,
+                                   Path dir,
+                                   UploadedFile file) throws IOException {
+        String name = safeName(directory, file.filename(), true);
+        if (directory.getMaxUploadBytes() > 0 && file.size() > directory.getMaxUploadBytes()) {
+            throw new GatewayException(413, "DIRECTORY_UPLOAD_TOO_LARGE",
+                    "文件 " + name + " 超过上传上限 " + formatSize(directory.getMaxUploadBytes()));
+        }
+        Path dest = writableTarget(root, dir, name);
+        boolean exists = Files.exists(dest, LinkOption.NOFOLLOW_LINKS);
+        if (exists) {
+            if (Files.isDirectory(dest, LinkOption.NOFOLLOW_LINKS)) {
+                throw new GatewayException(409, "DIRECTORY_NAME_CONFLICT", "同名目录已存在: " + name);
+            }
+            if (!directory.isOverwrite()) {
+                throw new GatewayException(409, "DIRECTORY_FILE_EXISTS",
+                        "文件已存在: " + name + "（需要覆盖请配置 directory.overwrite=true）");
+            }
+        }
+        try {
+            if (exists) {
+                Files.write(dest, file.content(),
+                        StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+            } else {
+                Files.write(dest, file.content(),
+                        StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW);
+            }
+        } catch (FileAlreadyExistsException ex) {
+            throw new GatewayException(409, "DIRECTORY_FILE_EXISTS", "文件已存在: " + name);
+        } catch (IOException ex) {
+            throw new GatewayException(500, "DIRECTORY_WRITE_FAILED",
+                    "写入文件失败: " + name + "（" + ex.getMessage() + "）", ex);
+        }
+    }
+
+    private void createDirectory(DirectoryDefinition directory,
+                                 GatewayRequestContext context,
+                                 Path root,
+                                 Path dir) throws IOException {
+        if (!directory.isMkdir()) {
+            throw new GatewayException(403, "DIRECTORY_MKDIR_DISABLED", "该共享目录不允许新建目录");
+        }
+        String name = safeName(directory, context.form().get("name"), false);
+        Path dest = writableTarget(root, dir, name);
+        if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
+            throw new GatewayException(409, "DIRECTORY_NAME_EXISTS", "同名文件或目录已存在: " + name);
+        }
+        try {
+            Files.createDirectory(dest);
+        } catch (FileAlreadyExistsException ex) {
+            throw new GatewayException(409, "DIRECTORY_NAME_EXISTS", "同名文件或目录已存在: " + name);
+        } catch (IOException ex) {
+            throw new GatewayException(500, "DIRECTORY_WRITE_FAILED",
+                    "新建目录失败: " + name + "（" + ex.getMessage() + "）", ex);
+        }
+    }
+
+    /**
+     * 只允许在当前目录下创建条目：拒绝路径分隔符、保留名、隐藏名与指向目录外的软链接。
+     *
+     * @param stripPath 上传文件名允许去掉浏览器带上的目录前缀；新建目录不允许包含路径分隔符
+     */
+    private String safeName(DirectoryDefinition directory, String raw, boolean stripPath) {
+        String value = raw == null ? "" : raw.trim();
+        if (stripPath) {
+            int separator = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
+            if (separator >= 0) {
+                value = value.substring(separator + 1).trim();
+            }
+        }
+        if (value.isEmpty() || ".".equals(value) || "..".equals(value)) {
+            throw new GatewayException(400, "DIRECTORY_NAME_INVALID", "名称不能为空，也不能是 . 或 ..");
+        }
+        if (value.length() > 255) {
+            throw new GatewayException(400, "DIRECTORY_NAME_INVALID", "名称长度不能超过 255 个字符");
+        }
+        for (char ch : value.toCharArray()) {
+            if (ch < 0x20 || "/\\:*?\"<>|".indexOf(ch) >= 0) {
+                throw new GatewayException(400, "DIRECTORY_NAME_INVALID",
+                        "名称不能包含 / \\ : * ? \" < > | 或控制字符: " + value);
+            }
+        }
+        if (value.endsWith(".") || value.endsWith(" ")) {
+            throw new GatewayException(400, "DIRECTORY_NAME_INVALID", "名称不能以点或空格结尾: " + value);
+        }
+        String base = value.contains(".") ? value.substring(0, value.indexOf('.')) : value;
+        if (WINDOWS_RESERVED.contains(base.toLowerCase(Locale.ROOT))) {
+            throw new GatewayException(400, "DIRECTORY_NAME_INVALID", "名称是系统保留名: " + value);
+        }
+        if (!directory.isShowHidden() && value.startsWith(".")) {
+            throw new GatewayException(403, "DIRECTORY_HIDDEN", "该共享目录不允许创建隐藏文件");
+        }
+        return value;
+    }
+
+    private Path writableTarget(Path root, Path dir, String name) {
+        Path dest = dir.resolve(name).normalize();
+        if (!dest.startsWith(root)) {
+            throw new GatewayException(403, "DIRECTORY_TRAVERSAL", "禁止写入共享目录之外的路径");
+        }
+        if (Files.isSymbolicLink(dest)) {
+            throw new GatewayException(403, "DIRECTORY_TRAVERSAL", "禁止通过软链接写入共享目录之外的路径");
+        }
+        return dest;
+    }
+
+    private String directoryUrl(GatewayRequestContext context) {
+        String path = requestPath(context.request());
+        if (!path.endsWith("/")) {
+            path = path + "/";
+        }
+        return context.request().getContextPath() + path;
+    }
+
+    private String currentUrl(GatewayRequestContext context) {
+        String url = context.request().getContextPath() + requestPath(context.request());
+        String query = context.request().getQueryString();
+        return query == null || query.isBlank() ? url : url + "?" + query;
+    }
+
+    private void redirect(HttpServletResponse response, String location) {
+        response.setStatus(303);
+        response.setHeader(HttpHeaders.LOCATION, location);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+    }
+
+    private void sleepQuietly() {
+        try {
+            Thread.sleep(150L);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private String pageCsp() {
+        return "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; "
+                + "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
     }
 
     private Path resolveRoot(String location) {
@@ -343,6 +667,20 @@ public class DirectoryRenderer implements BodyRenderer {
         templateContext.setVariable("generatedAt", LocalDateTime.now().format(TIME_FORMAT));
         templateContext.setVariable("zipEnabled", directory.isZip());
         templateContext.setVariable("zipHref", path + "?download=zip");
+        String contextPath = context.request().getContextPath();
+        templateContext.setVariable("contextPath", contextPath);
+        templateContext.setVariable("scriptSrc", contextPath + "/gateway/directory.js");
+        templateContext.setVariable("actionUrl", directoryUrl(context));
+        templateContext.setVariable("authEnabled", directory.isAuthConfigured());
+        templateContext.setVariable("authUser", directory.isAuthConfigured()
+                ? authService.sessionUser(context.request(), context.endpoint().getId(), directory.getAuth())
+                : null);
+        templateContext.setVariable("uploadEnabled", directory.isUpload());
+        templateContext.setVariable("mkdirEnabled", directory.isMkdir());
+        templateContext.setVariable("overwriteEnabled", directory.isOverwrite());
+        templateContext.setVariable("maxUploadBytes", directory.getMaxUploadBytes());
+        templateContext.setVariable("maxUploadLabel",
+                directory.getMaxUploadBytes() > 0 ? formatSize(directory.getMaxUploadBytes()) : "不限");
 
         String html = templateEngine.process("gateway/directory", templateContext);
         byte[] bytes = html.getBytes(charset);
@@ -350,7 +688,8 @@ public class DirectoryRenderer implements BodyRenderer {
         response.setCharacterEncoding(charset.name());
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache");
         response.setHeader("X-Content-Type-Options", "nosniff");
-        response.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+        response.setHeader("X-Frame-Options", "DENY");
+        response.setHeader("Content-Security-Policy", pageCsp());
         response.setContentLength(bytes.length);
         if (!isHead(context.request())) {
             response.getOutputStream().write(bytes);

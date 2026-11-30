@@ -5,6 +5,9 @@ package com.zhangfuxing.profileservice.gateway.model;
  *
  * <p>路由路径必须以 {@code /**} 结尾，通配符匹配到的剩余路径会被解析为目录内的相对路径。
  * 渲染器会拒绝 {@code ..} 越界与指向目录外的软链接。</p>
+ *
+ * <p>可选能力：{@code upload}/{@code mkdir} 打开写操作（需要路由 methods 包含 POST）；
+ * {@code auth} 配置用户名密码后，浏览、下载与写操作都需要先登录，密码由浏览器用 RSA 加密提交。</p>
  */
 public class DirectoryDefinition {
 
@@ -42,6 +45,24 @@ public class DirectoryDefinition {
 
     /** ZIP 打包的总大小上限（字节），0 表示不限；超过时返回 413。 */
     private long maxZipBytes;
+
+    /**
+     * 是否允许向当前目录上传文件（POST + multipart/form-data）。
+     * 打开后端点路由的 methods 必须包含 POST。
+     */
+    private boolean upload;
+
+    /** 是否允许在当前目录新建子目录（POST 表单 action=mkdir）；同样要求路由包含 POST。 */
+    private boolean mkdir;
+
+    /** 单文件上传上限（字节），0 表示不限（仍受 gateway.max-body-bytes 约束）。 */
+    private long maxUploadBytes;
+
+    /** 上传同名文件时是否允许覆盖；默认 false，返回 409。 */
+    private boolean overwrite;
+
+    /** 目录访问凭据；未配置时目录公开可访问。 */
+    private DirectoryAuthDefinition auth;
 
     public String getPath() {
         return path;
@@ -113,5 +134,55 @@ public class DirectoryDefinition {
 
     public void setMaxZipBytes(long maxZipBytes) {
         this.maxZipBytes = maxZipBytes;
+    }
+
+    public boolean isUpload() {
+        return upload;
+    }
+
+    public void setUpload(boolean upload) {
+        this.upload = upload;
+    }
+
+    public boolean isMkdir() {
+        return mkdir;
+    }
+
+    public void setMkdir(boolean mkdir) {
+        this.mkdir = mkdir;
+    }
+
+    public long getMaxUploadBytes() {
+        return maxUploadBytes;
+    }
+
+    public void setMaxUploadBytes(long maxUploadBytes) {
+        this.maxUploadBytes = maxUploadBytes;
+    }
+
+    public boolean isOverwrite() {
+        return overwrite;
+    }
+
+    public void setOverwrite(boolean overwrite) {
+        this.overwrite = overwrite;
+    }
+
+    public DirectoryAuthDefinition getAuth() {
+        return auth;
+    }
+
+    public void setAuth(DirectoryAuthDefinition auth) {
+        this.auth = auth;
+    }
+
+    /** 是否启用了目录级认证。 */
+    public boolean isAuthConfigured() {
+        return auth != null && auth.isConfigured();
+    }
+
+    /** 是否允许任何写操作（上传或新建目录）。 */
+    public boolean isWritable() {
+        return upload || mkdir;
     }
 }

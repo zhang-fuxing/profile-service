@@ -3,6 +3,7 @@ package com.zhangfuxing.profileservice.gateway.openapi;
 import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
 import com.zhangfuxing.profileservice.gateway.core.GatewayRegistry;
 import com.zhangfuxing.profileservice.gateway.model.ConditionDefinition;
+import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ParamDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ParamLocation;
@@ -98,6 +99,9 @@ public class OpenApiBuilder {
         ResponseDefinition response = endpoint.getResponse();
         Map<String, Object> responses = new LinkedHashMap<>();
         responses.put(String.valueOf(response.effectiveStatus()), responseObject(response));
+        if (response.getDirectory() != null) {
+            directoryOperation(operation, responses, response.getDirectory());
+        }
         operation.put("responses", responses);
 
         if (!endpoint.getScenarios().isEmpty()) {
@@ -209,8 +213,52 @@ public class OpenApiBuilder {
         return body;
     }
 
-    private Map<String, Object> responseObject(ResponseDefinition response) {
-        Map<String, Object> result = new LinkedHashMap<>();
+    /**
+     * 目录共享的写操作与认证信息：上传/新建目录走 POST，登录成功后返回 303 重定向。
+     * 只在配置打开时补充 requestBody 与额外响应，避免把只读目录写成可写。
+     */
+    private void directoryOperation(Map<String, Object> operation,
+                                    Map<String, Object> responses,
+                                    DirectoryDefinition directory) {
+        Map<String, Object> extensions = new LinkedHashMap<>();
+        extensions.put("upload", directory.isUpload());
+        extensions.put("mkdir", directory.isMkdir());
+        extensions.put("zip", directory.isZip());
+        extensions.put("authRequired", directory.isAuthConfigured());
+        extensions.put("maxUploadBytes", directory.getMaxUploadBytes());
+        operation.put("x-directory", extensions);
+
+        if (directory.isUpload() || directory.isMkdir()) {
+            Map<String, Object> properties = new LinkedHashMap<>();
+            Map<String, Object> action = new LinkedHashMap<>();
+            action.put("type", "string");
+            action.put("enum", directory.isUpload() && directory.isMkdir()
+                    ? List.of("upload", "mkdir") : List.of(directory.isUpload() ? "upload" : "mkdir"));
+            properties.put("action", action);
+            if (directory.isMkdir()) {
+                properties.put("name", Map.of("type", "string", "description", "新建目录名"));
+            }
+            if (directory.isUpload()) {
+                Map<String, Object> file = new LinkedHashMap<>();
+                file.put("type", "string");
+                file.put("format", "binary");
+                properties.put("file", file);
+            }
+            Map<String, Object> schema = new LinkedHashMap<>();
+            schema.put("type", "object");
+            schema.put("properties", properties);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("required", true);
+            body.put("content", Map.of("multipart/form-data", Map.of("schema", schema)));
+            operation.put("requestBody", body);
+            responses.put("303", Map.of("description", "写操作成功，重定向回目录列表"));
+        }
+        if (directory.isAuthConfigured()) {
+            responses.put("401", Map.of("description", "需要先登录（浏览器会收到登录页）"));
+        }
+    }
+
+    private Map<String, Object> responseObject(ResponseDefinition response) {        Map<String, Object> result = new LinkedHashMap<>();
         result.put("description", "由配置生成的响应，状态码 " + response.effectiveStatus());
         Map<String, Object> content = new LinkedHashMap<>();
         if (response.hasVariants()) {

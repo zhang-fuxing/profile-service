@@ -4,6 +4,7 @@ import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
 import com.zhangfuxing.profileservice.gateway.model.AccessDefinition;
 import com.zhangfuxing.profileservice.gateway.model.AssertionDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ConditionDefinition;
+import com.zhangfuxing.profileservice.gateway.model.DirectoryAuthDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
 import com.zhangfuxing.profileservice.gateway.model.FileDefinition;
@@ -207,7 +208,7 @@ public class ConfigValidator {
             knownNames.add(header.trim());
         }
 
-        validateResponse(endpoint.getResponse(), id + ": response", path, knownNames, errors);
+        validateResponse(endpoint.getResponse(), id + ": response", path, methods, knownNames, errors);
 
         for (ScenarioDefinition scenario : endpoint.getScenarios()) {
             if (scenario == null) {
@@ -225,7 +226,7 @@ public class ConfigValidator {
                 errors.add(label + " 的 delay-ms 不能为负数");
             }
             if (scenario.getResponse() != null) {
-                validateResponse(scenario.getResponse(), label + ".response", path, knownNames, errors);
+                validateResponse(scenario.getResponse(), label + ".response", path, methods, knownNames, errors);
             }
         }
     }
@@ -283,6 +284,7 @@ public class ConfigValidator {
     private void validateResponse(ResponseDefinition response,
                                   String where,
                                   String path,
+                                  Set<String> methods,
                                   Set<String> knownNames,
                                   List<String> errors) {
         if (response == null) {
@@ -320,7 +322,7 @@ public class ConfigValidator {
                     continue;
                 }
                 validateResponse(variant.getValue(),
-                        where + ".variants[" + variant.getKey() + "]", path, knownNames, errors);
+                        where + ".variants[" + variant.getKey() + "]", path, methods, knownNames, errors);
             }
             return;
         }
@@ -395,6 +397,24 @@ public class ConfigValidator {
                 }
                 if (directory != null && directory.getMaxZipBytes() < 0) {
                     errors.add(label + ": directory.max-zip-bytes 不能为负数");
+                }
+                if (directory != null && directory.getMaxUploadBytes() < 0) {
+                    errors.add(label + ": directory.max-upload-bytes 不能为负数");
+                }
+                if (directory != null && (directory.isUpload() || directory.isMkdir() || directory.isAuthConfigured())
+                        && !methods.isEmpty() && !methods.contains("POST")) {
+                    errors.add(label + ": 开启 directory.upload / directory.mkdir / directory.auth 后，"
+                            + "methods 必须包含 POST（上传、新建目录与登录都通过 POST 提交）");
+                }
+                if (directory != null && directory.getAuth() != null) {
+                    DirectoryAuthDefinition auth = directory.getAuth();
+                    if (auth.isPartiallyConfigured()) {
+                        errors.add(label + ": directory.auth 的 username 与 password 必须同时配置，"
+                                + "只配一项无法登录；都不配置表示公开访问");
+                    }
+                    if (auth.getSessionTtlMinutes() <= 0) {
+                        errors.add(label + ": directory.auth.session-ttl-minutes 必须大于 0");
+                    }
                 }
                 if (!path.endsWith("/**")) {
                     errors.add(label + ": 使用 directory 响应时 path 必须以 /** 结尾，"

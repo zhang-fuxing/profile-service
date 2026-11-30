@@ -187,7 +187,7 @@ xml:
 ```yaml
 - id: share-files
   path: /share/**
-  methods: [GET]
+  methods: [GET, POST]        # 需要上传/新建目录/登录时必须有 POST
   description: 共享目录浏览与下载
   response:
     type: directory
@@ -196,6 +196,14 @@ xml:
       listing: true
       download: true
       show-hidden: false
+      upload: true            # 允许上传文件
+      mkdir: true             # 允许新建目录
+      max-upload-bytes: 10485760
+      overwrite: false
+      auth:                   # 不配置则公开访问
+        username: demo
+        password: change-me
+        session-ttl-minutes: 120
 ```
 
 | 字段 | 类型 | 默认 | 说明 |
@@ -209,6 +217,12 @@ xml:
 | `zip` | bool | `true` | 是否允许 `?download=zip` 把当前目录流式打包下载 |
 | `max-file-bytes` | long | `0` | 单文件下载大小上限，超过返回 413；`0` 表示不限 |
 | `max-zip-bytes` | long | `0` | ZIP 打包总大小上限，超过返回 413；`0` 表示不限 |
+| `upload` | bool | `false` | 是否允许向当前目录上传文件（POST + `multipart/form-data`）；需要路由 `methods` 含 `POST` |
+| `mkdir` | bool | `false` | 是否允许在当前目录新建子目录（POST 表单 `action=mkdir&name=...`）；同样需要 `POST` |
+| `max-upload-bytes` | long | `0` | 单个上传文件的上限，超过返回 413；`0` 表示不限（仍受 `gateway.max-body-bytes` 限制） |
+| `overwrite` | bool | `false` | 是否允许覆盖同名文件；`false` 时返回 409 |
+| `auth.username` / `auth.password` | string | — | 目录访问凭据；两项都配置才启用登录，只配一项是配置错误 |
+| `auth.session-ttl-minutes` | long | `120` | 登录会话有效期（分钟），Cookie 为 HttpOnly + SameSite=Strict，作用路径为该目录路由前缀 |
 
 文件访问行为：
 
@@ -220,7 +234,27 @@ xml:
 - 文件支持单段 `Range`（206/416）、`ETag`/`Last-Modified` 与 `If-None-Match`/`If-Modified-Since`/`If-Range`（304），并返回 `Accept-Ranges: bytes`。
 - 目录信息实时读取，不缓存；文件按流输出，不整体读入内存。
 
-> 该响应类型默认没有额外鉴权，等同于把配置指定的目录开放给能访问该端口的调用方；可通过端点级 `access` 增加令牌、Basic Auth 或 IP 白名单。生产环境仍应只绑定内网地址，并避免把含敏感信息的目录配置为共享根。
+写操作（需要 `methods` 包含 `POST`）：
+
+| 请求 | 说明 |
+| --- | --- |
+| `POST multipart/form-data`，文件字段任意（不写 `action` 时按上传处理） | 上传文件到当前目录；多文件请逐个请求（每个请求一个文件字段） |
+| `POST application/x-www-form-urlencoded`，`action=upload` | 同上，显式声明上传 |
+| `POST application/x-www-form-urlencoded`，`action=mkdir&name=docs` | 新建子目录 |
+| `POST ...?action=logout`（任意表单） | 退出目录登录，清理会话 Cookie |
+
+- 成功统一返回 `303` 跳回目录列表；失败返回统一错误结构（400 名称非法、403 未开启写操作、409 同名冲突、413 超过上传上限）。
+- 文件名会去掉浏览器带上的目录前缀，再校验路径分隔符、Windows 保留名（`CON`/`NUL`/`COM1`…）、隐藏名前缀；`show-hidden=false` 时不允许创建 `.` 开头的条目。
+- 只会在当前目录内创建条目，目标为软链接时一律 403，避免借软链接写到共享根之外。
+
+目录登录（配置 `auth` 后）：
+
+- 未登录访问任意路径（含文件直链、ZIP、上传）会返回登录页（HTML，状态 200）；对 POST 请求直接返回 401 `DIRECTORY_UNAUTHORIZED`。
+- 登录页下发 RSA 公钥（SPKI Base64），浏览器用 WebCrypto 以 `RSA-OAEP` + `SHA-256` 加密密码后提交；服务端要求字段 `password-algorithm=rsa-oaep-sha256`，明文密码直接 400 拒绝。
+- 密码比对使用常量时间比较，失败返回 401 并重新渲染登录页；会话 Cookie 名为 `GW_DIR_<接口 id 摘要>`，值为 HMAC-SHA256 签名的 `v1.<用户>.<过期时间>`，进程重启后失效。
+- **WebCrypto 只在安全上下文可用**：请通过 `https://` 或 `http://localhost` 打开目录页；用内网 IP + http 打开时页面会提示改用 https/localhost，不会降级为明文提交。
+
+> 该响应类型默认没有额外鉴权，等同于把配置指定的目录开放给能访问该端口的调用方；需要凭据时用 `directory.auth`，需要机器间调用时也可在端点级 `access` 上叠加令牌、Basic Auth 或 IP 白名单。生产环境仍应只绑定内网地址，并避免把含敏感信息的目录配置为共享根。
 
 ### 2.5 `scenario`
 

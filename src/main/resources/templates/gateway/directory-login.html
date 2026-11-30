@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="robots" content="noindex"/>
+    <title th:text="${pageTitle}">需要登录</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #f6f7fb;
+            --panel: #ffffff;
+            --text: #1c2333;
+            --muted: #697386;
+            --line: #e5e8f0;
+            --brand: #3b6cf6;
+            --brand-soft: #eaf0ff;
+            --shadow: 0 10px 30px rgba(28, 35, 51, .08);
+        }
+        * { box-sizing: border-box; }
+        body {
+            display: flex;
+            min-height: 100vh;
+            margin: 0;
+            align-items: center;
+            justify-content: center;
+            background: var(--bg);
+            color: var(--text);
+            font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                "Microsoft YaHei", sans-serif;
+        }
+        .card {
+            width: 100%;
+            max-width: 380px;
+            margin: 24px;
+            padding: 26px 24px 22px;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+        }
+        .badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 999px;
+            background: var(--brand-soft);
+            color: var(--brand);
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: .04em;
+        }
+        h1 { margin: 10px 0 4px; font-size: 20px; }
+        p { margin: 0 0 16px; color: var(--muted); font-size: 13px; word-break: break-all; }
+        label { display: block; margin-bottom: 12px; font-size: 13px; }
+        input[type="text"], input[type="password"] {
+            display: block;
+            width: 100%;
+            margin-top: 6px;
+            padding: 9px 11px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 14px;
+        }
+        input:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
+        button {
+            width: 100%;
+            margin-top: 4px;
+            padding: 10px 12px;
+            border: 1px solid var(--brand);
+            border-radius: 9px;
+            background: var(--brand);
+            color: #fff;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        button:disabled { opacity: .6; cursor: default; }
+        .message {
+            margin: 0 0 12px;
+            padding: 9px 12px;
+            border: 1px solid #f0c4bd;
+            border-radius: 9px;
+            background: #fdf1ef;
+            color: #b93a28;
+            font-size: 13px;
+        }
+        .foot { margin: 14px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #11141b;
+                --panel: #181c25;
+                --text: #e8ebf3;
+                --muted: #9aa4b8;
+                --line: #2a3040;
+                --brand-soft: #1c2a4d;
+                --shadow: none;
+            }
+            .message { background: #3a201d; border-color: #6b3730; color: #f2b3a8; }
+        }
+    </style>
+</head>
+<body>
+<main class="card">
+    <span class="badge">需要登录</span>
+    <h1 th:text="${endpointId}">share</h1>
+    <p>访问路径 <span th:text="${targetPath}">/</span> 需要凭据，密码会先用服务端公钥加密再提交。</p>
+
+    <p th:if="${errorMessage != null}" class="message" th:text="${errorMessage}">用户名或密码不正确</p>
+    <p id="login-message" class="message" hidden></p>
+
+    <form id="login-form" method="post" th:attr="action=${actionUrl},data-public-key=${publicKey},data-password-algorithm=${passwordAlgorithm}">
+        <input type="hidden" name="action" value="login"/>
+        <input type="hidden" name="password-algorithm" id="password-algorithm" value=""/>
+        <input type="hidden" name="password" id="password-cipher" value=""/>
+
+        <label>用户名
+            <input type="text" name="username" id="username" maxlength="64" autocomplete="username"
+                   autofocus required/>
+        </label>
+        <label>密码
+            <input type="password" id="password" maxlength="64" autocomplete="current-password" required/>
+        </label>
+        <button type="submit" id="login-submit">登录</button>
+    </form>
+
+    <p class="foot">RSA-OAEP-SHA256 加密传输 · 会话仅保存在 HttpOnly Cookie</p>
+</main>
+<script th:src="${scriptSrc}" defer></script>
+</body>
+</html>

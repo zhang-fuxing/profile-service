@@ -140,6 +140,38 @@
             color: #8a6200;
             font-size: 13px;
         }
+        .tools {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 14px;
+            padding: 14px 16px;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+        }
+        .tool-form { display: flex; align-items: center; gap: 8px; }
+        .tool-form input[type="text"], .tool-form input[type="file"] {
+            padding: 6px 10px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 13px;
+        }
+        .tool-form input[type="text"] { width: 180px; }
+        .hint { color: var(--muted); font-size: 12px; }
+        .tool-message {
+            flex-basis: 100%;
+            margin: 0;
+            font-size: 13px;
+        }
+        .tool-message.error { color: #c0392b; }
+        .tool-message.ok { color: #1f8a4c; }
+        .session { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+        .session button { font: inherit; }
         footer {
             margin-top: 16px;
             color: var(--muted);
@@ -195,12 +227,34 @@
         <div class="toolbar-actions">
             <a th:if="${parentHref != null}" th:href="${parentHref}" class="up">↑ 返回上级</a>
             <a th:if="${zipEnabled}" th:href="${zipHref}" class="btn ghost">下载 ZIP</a>
+            <form th:if="${authEnabled}" th:attr="action=${actionUrl}" method="post" class="session">
+                <input type="hidden" name="action" value="logout"/>
+                <span th:text="${authUser}">user</span>
+                <button type="submit" class="btn ghost">退出登录</button>
+            </form>
         </div>
     </div>
 
     <div th:if="${truncated}" class="alert">
         目录条目超过 <span th:text="${maxEntries}">2000</span> 条，已截断显示；可调大 directory.max-entries。
     </div>
+
+    <section th:if="${uploadEnabled or mkdirEnabled}" class="tools"
+             th:attr="data-action-url=${actionUrl}">
+        <form th:if="${uploadEnabled}" id="upload-form" class="tool-form">
+            <input type="file" id="upload-input" multiple/>
+            <button type="submit" class="btn" id="upload-submit">上传</button>
+            <span class="hint">
+                单文件上限 <span th:text="${maxUploadLabel}">不限</span>
+                <span th:if="${overwriteEnabled}">· 同名文件会被覆盖</span>
+            </span>
+        </form>
+        <form th:if="${mkdirEnabled}" id="mkdir-form" class="tool-form">
+            <input type="text" id="mkdir-name" maxlength="255" placeholder="新目录名" autocomplete="off"/>
+            <button type="submit" class="btn ghost">新建目录</button>
+        </form>
+        <p id="tool-message" class="tool-message" hidden></p>
+    </section>
 
     <section class="panel">
         <table>
@@ -236,5 +290,6 @@
         生成于 <span th:text="${generatedAt}">—</span> · 仅共享文件系统目录 · 越界路径与目录外软链接会被拒绝
     </footer>
 </main>
+<script th:src="${scriptSrc}" defer></script>
 </body>
 </html>

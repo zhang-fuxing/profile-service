@@ -389,8 +389,8 @@ endpoints:
 
   - id: test-share
     path: /test/share/**
-    methods: [GET]
-    description: 共享目录浏览与文件下载
+    methods: [GET, POST]
+    description: 共享目录浏览与文件下载（未开启写操作，POST 返回 403）
     response:
       type: directory
       directory:
@@ -398,6 +398,37 @@ endpoints:
         listing: true
         download: true
         show-hidden: false
+
+  - id: test-share-write
+    path: /test/share-write/**
+    methods: [GET, POST]
+    description: 可上传文件与新建目录的共享目录
+    response:
+      type: directory
+      directory:
+        path: ./target/test-share-write
+        listing: true
+        download: true
+        show-hidden: false
+        upload: true
+        mkdir: true
+        overwrite: true
+
+  - id: test-share-auth
+    path: /test/share-auth/**
+    methods: [GET, POST]
+    description: 需要用户名密码登录的共享目录
+    response:
+      type: directory
+      directory:
+        path: ./target/test-share-auth
+        listing: true
+        download: true
+        upload: true
+        auth:
+          username: demo
+          password: demo-secret
+          session-ttl-minutes: 30
 
   - id: test-secured-token
     path: /test/secured/token

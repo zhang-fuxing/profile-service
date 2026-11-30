@@ -1,5 +1,6 @@
 package com.zhangfuxing.profileservice;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -8,15 +9,28 @@ import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.MGF1ParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -42,6 +56,29 @@ class GatewayIntegrationTest {
     private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
+
+    /** 目录上传/登录用例的写目录，放在 target 下避免污染源码目录。 */
+    @BeforeEach
+    void resetWritableShareDirectories() throws Exception {
+        resetDirectory(Path.of("target/test-share-write"));
+        resetDirectory(Path.of("target/test-share-auth"));
+        Files.writeString(Path.of("target/test-share-auth/seed.txt"), "auth-seed\n");
+    }
+
+    private void resetDirectory(Path dir) throws Exception {
+        if (Files.exists(dir)) {
+            try (var walk = Files.walk(dir)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (Exception ignored) {
+                        // 临时目录清理失败不影响用例
+                    }
+                });
+            }
+        }
+        Files.createDirectories(dir);
+    }
 
     @Test
     void jsonEndpointPreservesTypesAndAppliesDefaults() throws Exception {
@@ -242,11 +279,11 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(30, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(32, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         JsonNode endpoints = body.get("endpoints");
-        assertTrue(endpoints.isArray() && endpoints.size() == 30);
+        assertTrue(endpoints.isArray() && endpoints.size() == 32);
         for (JsonNode endpoint : endpoints) {
             assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
                     "每个接口都应标注来源文件，便于管理台按来源过滤");
@@ -624,6 +661,161 @@ class GatewayIntegrationTest {
 
         assertEquals(403, response.statusCode());
         assertEquals("DIRECTORY_HIDDEN", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void directoryUploadStoresFileAndRejectsReadOnlyShare() throws Exception {
+        HttpResponse<String> upload = exchangeMultipart("/test/share-write/", "file", "上传测试.txt",
+                "uploaded-content\n".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(303, upload.statusCode(), upload.body());
+        assertTrue(upload.headers().firstValue("Location").orElse("").endsWith("/test/share-write/"));
+        assertEquals("uploaded-content\n",
+                Files.readString(Path.of("target/test-share-write/上传测试.txt")));
+
+        HttpResponse<String> download = exchange("GET",
+                "/test/share-write/%E4%B8%8A%E4%BC%A0%E6%B5%8B%E8%AF%95.txt?download=false",
+                Map.of(), null);
+        assertEquals(200, download.statusCode());
+        assertEquals("uploaded-content\n", download.body());
+
+        HttpResponse<String> listing = exchange("GET", "/test/share-write/", Map.of(), null);
+        assertEquals(200, listing.statusCode());
+        assertTrue(listing.body().contains("id=\"upload-form\""), "开启 upload 后列表页应出现上传面板");
+        assertTrue(listing.body().contains("id=\"mkdir-form\""), "开启 mkdir 后列表页应出现新建目录表单");
+        assertTrue(listing.body().contains("data-action-url=\"/test/share-write/\""), listing.body());
+        assertTrue(listing.body().contains("/gateway/directory.js"));
+        assertTrue(listing.headers().firstValue("Content-Security-Policy").orElse("")
+                .contains("script-src 'self'"));
+
+        HttpResponse<String> denied = exchangeMultipart("/test/share/", "file", "blocked.txt",
+                "no\n".getBytes(StandardCharsets.UTF_8));
+        assertEquals(403, denied.statusCode());
+        assertEquals("DIRECTORY_UPLOAD_DISABLED", objectMapper.readTree(denied.body()).get("code").asText());
+    }
+
+    @Test
+    void directoryMkdirCreatesSubdirectoryAndRejectsUnsafeNames() throws Exception {
+        HttpResponse<String> created = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name=" + URLEncoder.encode("新建目录", StandardCharsets.UTF_8));
+        assertEquals(303, created.statusCode(), created.body());
+        assertTrue(Files.isDirectory(Path.of("target/test-share-write/新建目录")));
+
+        HttpResponse<String> traversal = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name=" + URLEncoder.encode("../escape", StandardCharsets.UTF_8));
+        assertEquals(400, traversal.statusCode(), traversal.body());
+        assertEquals("DIRECTORY_NAME_INVALID", objectMapper.readTree(traversal.body()).get("code").asText());
+
+        HttpResponse<String> hidden = exchange("POST", "/test/share-write/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=mkdir&name=.hidden-dir");
+        assertEquals(403, hidden.statusCode(), hidden.body());
+        assertEquals("DIRECTORY_HIDDEN", objectMapper.readTree(hidden.body()).get("code").asText());
+    }
+
+    @Test
+    void directoryAuthShowsLoginPageAndAcceptsRsaEncryptedPassword() throws Exception {
+        HttpResponse<String> anonymous = exchange("GET", "/test/share-auth/", Map.of(), null);
+        assertEquals(200, anonymous.statusCode());
+        assertTrue(anonymous.body().contains("需要登录"));
+        assertTrue(anonymous.body().contains("id=\"login-form\""));
+        assertTrue(anonymous.body().contains("action=\"/test/share-auth/\""));
+        assertTrue(anonymous.body().contains("/gateway/directory-login.js"));
+        assertTrue(anonymous.headers().firstValue("Set-Cookie").orElse("").isEmpty());
+        String publicKey = extractPublicKey(anonymous.body());
+        assertFalse(publicKey.isEmpty(), "登录页应下发 RSA 公钥");
+
+        HttpResponse<String> login = exchange("POST", "/test/share-auth/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=login&username=demo&password-algorithm=rsa-oaep-sha256&password="
+                        + URLEncoder.encode(encryptPassword(publicKey, "demo-secret"), StandardCharsets.UTF_8));
+        assertEquals(303, login.statusCode(), login.body());
+        String setCookie = login.headers().firstValue("Set-Cookie").orElse("");
+        assertTrue(setCookie.startsWith("GW_DIR_"), setCookie);
+        assertTrue(setCookie.contains("HttpOnly"));
+        String cookie = setCookie.substring(0, setCookie.indexOf(';'));
+
+        HttpResponse<String> listing = exchange("GET", "/test/share-auth/", Map.of("Cookie", cookie), null);
+        assertEquals(200, listing.statusCode());
+        assertTrue(listing.body().contains("seed.txt"));
+
+        HttpResponse<String> upload = exchangeMultipart("/test/share-auth/", "file", "with-session.txt",
+                "session-upload\n".getBytes(StandardCharsets.UTF_8), cookie);
+        assertEquals(303, upload.statusCode(), upload.body());
+        assertEquals("session-upload\n", Files.readString(Path.of("target/test-share-auth/with-session.txt")));
+
+        HttpResponse<String> anonymousUpload = exchangeMultipart("/test/share-auth/", "file", "no-session.txt",
+                "denied\n".getBytes(StandardCharsets.UTF_8));
+        assertEquals(401, anonymousUpload.statusCode(), anonymousUpload.body());
+        assertEquals("DIRECTORY_UNAUTHORIZED",
+                objectMapper.readTree(anonymousUpload.body()).get("code").asText());
+    }
+
+    @Test
+    void directoryAuthRejectsWrongPasswordAndPlaintextPayload() throws Exception {
+        HttpResponse<String> page = exchange("GET", "/test/share-auth/", Map.of(), null);
+        String publicKey = extractPublicKey(page.body());
+
+        HttpResponse<String> wrong = exchange("POST", "/test/share-auth/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=login&username=demo&password-algorithm=rsa-oaep-sha256&password="
+                        + URLEncoder.encode(encryptPassword(publicKey, "wrong-secret"), StandardCharsets.UTF_8));
+        assertEquals(401, wrong.statusCode(), wrong.body());
+        assertTrue(wrong.body().contains("用户名或密码不正确"));
+
+        HttpResponse<String> plaintext = exchange("POST", "/test/share-auth/",
+                Map.of("Content-Type", "application/x-www-form-urlencoded"),
+                "action=login&username=demo&password=demo-secret");
+        assertEquals(400, plaintext.statusCode(), plaintext.body());
+        assertEquals("DIRECTORY_PASSWORD_NOT_ENCRYPTED",
+                objectMapper.readTree(plaintext.body()).get("code").asText());
+    }
+
+    private String extractPublicKey(String html) {
+        Matcher matcher = Pattern.compile("data-public-key=\"([^\"]+)\"").matcher(html);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    /** 模拟浏览器 WebCrypto 的 RSA-OAEP-SHA256 加密（摘要与 MGF1 都用 SHA-256）。 */
+    private String encryptPassword(String publicKeyBase64, String password) throws Exception {
+        PublicKey key = KeyFactory.getInstance("RSA").generatePublic(
+                new X509EncodedKeySpec(Base64.getDecoder().decode(publicKeyBase64)));
+        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key, new OAEPParameterSpec(
+                "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT));
+        return Base64.getEncoder().encodeToString(cipher.doFinal(password.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private HttpResponse<String> exchangeMultipart(String path, String field, String filename, byte[] content)
+            throws Exception {
+        return exchangeMultipart(path, field, filename, content, null);
+    }
+
+    private HttpResponse<String> exchangeMultipart(String path,
+                                                   String field,
+                                                   String filename,
+                                                   byte[] content,
+                                                   String cookie) throws Exception {
+        String boundary = "----gateway-test-boundary";
+        byte[] head = ("--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + field + "\"; filename=\"" + filename + "\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] body = new byte[head.length + content.length + tail.length];
+        System.arraycopy(head, 0, body, 0, head.length);
+        System.arraycopy(content, 0, body, head.length, content.length);
+        System.arraycopy(tail, 0, body, head.length + content.length, tail.length);
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(15))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        if (cookie != null) {
+            builder.header("Cookie", cookie);
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
     @Test

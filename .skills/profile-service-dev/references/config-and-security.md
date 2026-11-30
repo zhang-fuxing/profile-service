@@ -66,14 +66,27 @@ response:
     zip: true
     max-file-bytes: 0       # 0 = 不限
     max-zip-bytes: 0        # 0 = 不限
+    upload: false           # 允许上传，需路由 methods 含 POST
+    mkdir: false            # 允许新建目录，同样需要 POST
+    max-upload-bytes: 0     # 单文件上传上限，0 = 不限（仍受 gateway.max-body-bytes 限制）
+    overwrite: false        # 同名文件是否可覆盖，false → 409
+    auth:                   # 不配置即公开
+      username: demo
+      password: change-me   # 浏览器 RSA 加密提交，配置里是明文
+      session-ttl-minutes: 120
 ```
 
-- 路由必须 `/**`；否则子路径无法定位。
+- 路由必须 `/**`；否则子路径无法定位。开启 `upload`/`mkdir`/`auth` 时 `methods` 必须含 `POST`（校验会报错）。
 - 目录无尾 `/` → 302；有 `index-file` 返回首页，否则列表；`listing:false` 且无 index → 403。
 - 文件默认 attachment；`?download=false` inline；`?download=true` 强制下载；`?download=zip` 流式 ZIP。
 - 单段 `Range` 206/416；ETag/Last-Modified/304；`Accept-Ranges: bytes`。
 - 隐藏文件直链 403；`..`/绝对路径/目录外软链接 403；超过 `max-file-bytes`/`max-zip-bytes` 413。
 - `max-entries` 同时限制列表和 ZIP 文件数。
+- 写操作都是 POST：multipart（不带 `action` 默认按上传）/ `action=upload` / `action=mkdir&name=...` / `action=logout`；成功 303 回列表。名称会去掉浏览器路径前缀，再拒绝分隔符、Windows 保留名、隐藏前缀（`show-hidden=false`）。
+- 登录页由 `DirectoryAuthService` 下发 RSA 公钥（SPKI Base64），浏览器 WebCrypto 用 `RSA-OAEP`+`SHA-256` 加密；服务端必须显式设置 OAEP 参数（`MGF1ParameterSpec.SHA256`），否则 SunJCE 默认 MGF1 是 SHA-1，与浏览器不兼容。
+- 目录会话 Cookie `GW_DIR_<id 摘要>` 是 HMAC-SHA256 签名的 `v1.<用户>.<过期>`，HttpOnly + SameSite=Strict，path 为路由前缀；重启即失效，不落存储。明文密码提交返回 400 `DIRECTORY_PASSWORD_NOT_ENCRYPTED`。
+- WebCrypto 只在安全上下文（https / localhost）可用；内网 IP + http 打开时登录页会提示，不会降级明文。
+- 目录页/登录页 CSP 为 `script-src 'self'`，脚本必须放 `static/gateway/*.js`，不能写内联 `<script>`。
 
 ## 访问控制
 
@@ -128,7 +141,9 @@ assertions:
 - PATH 参数必须在 path 模板中；参数重复。
 - 正则/日期格式可编译；长度/范围上下界。
 - 响应体与类型匹配：`json/xml` 需 `json/xml/body`，`file` 需 `file.path`，`directory` 需 `directory.path` 且 `/**`，`redirect` 需 `location`。
-- `directory.max-entries > 0`，`max-file-bytes/max-zip-bytes >= 0`。
+- `directory.max-entries > 0`，`max-file-bytes/max-zip-bytes/max-upload-bytes >= 0`。
+- 目录开了 `upload`/`mkdir`/`auth` 但 `methods` 里没有 `POST` → 校验失败（写操作与登录都走 POST）。
+- `directory.auth` 的 `username`/`password` 必须成对；`session-ttl-minutes > 0`。
 - `access` 至少一项有效规则；Basic 成对。
 - `assertions` 至少一项；status/duration 合法。
 - 场景必须有 `when`；store 有 name/operation；proxy 有 base-url。
@@ -149,7 +164,8 @@ assertions:
 
 1. **管理端点**：生产必须配 `admin-token` 或 `admin-enabled:false`；令牌用环境变量，不进 Git。录制可能含完整 body，`recording.persist-dir` 放受控目录。
 2. **文件响应**：`file.path` 属受信配置；不要把外部参数直接拼路径；动态目录用枚举/白名单。
-3. **目录共享**：根目录只指向受控目录，不指向源码根/用户目录/密钥目录；默认无鉴权，优先内网 + `access` + `listing:false` + `zip:false`。
-4. **端点访问控制**：令牌/Basic 密码不写 Git；`allow-ips` 不信任转发头；多项规则是 AND。
-5. **导入**：只解析 JSON，不执行外部请求；导入结果仍需人工预览 + 保存校验。
-6. **回放**：只重放到本机，不跟随重定向；打码头不还原，安全端点需重新提供凭证。
+3. **目录共享**：根目录只指向受控目录，不指向源码根/用户目录/密钥目录；默认无鉴权，优先内网 + `access` + `listing:false` + `zip:false`。开启 `upload`/`mkdir` 等于给出写权限，务必同时配 `directory.auth` 或端点级 `access`，并用 `max-upload-bytes`、`overwrite:false` 限制破坏面。
+4. **目录登录**：`auth.password` 是明文配置（浏览器传输用 RSA 加密），仍应通过环境变量注入并用 `config-files` 历史时注意备份目录权限；目录会话只在进程内有效，不能替代真正的账号体系。
+5. **端点访问控制**：令牌/Basic 密码不写 Git；`allow-ips` 不信任转发头；多项规则是 AND。
+6. **导入**：只解析 JSON，不执行外部请求；导入结果仍需人工预览 + 保存校验。
+7. **回放**：只重放到本机，不跟随重定向；打码头不还原，安全端点需重新提供凭证。
