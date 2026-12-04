@@ -12,7 +12,9 @@ endpoints:
         path: ./target/transfer-it/docs
         listing: true
         download: true
-        upload: false
+        upload: true
+        overwrite: false
         transfer:
           root-id: docs
           mode: chunked
+          chunk-size: 1048576

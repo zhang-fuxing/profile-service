@@ -1,8 +1,13 @@
 package com.zhangfuxing.profileservice.bridge;
 
 import com.kingshine.filetransfer.common.BizException;
+import com.kingshine.filetransfer.dto.ChunkResult;
+import com.kingshine.filetransfer.dto.HugeInitResult;
+import com.kingshine.filetransfer.dto.UploadedFile;
+import com.kingshine.filetransfer.enums.OverwritePolicy;
 import com.kingshine.filetransfer.repository.FileRecordRepository;
 import com.kingshine.filetransfer.storage.FileLinkService;
+import com.kingshine.filetransfer.storage.HugeFileStorage;
 import com.kingshine.filetransfer.storage.StorageRegistry;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.support.GatewayException;
@@ -10,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
@@ -42,15 +48,19 @@ public class TransferDirectoryBridge {
 
     private final FileLinkService links;
 
+    private final HugeFileStorage storage;
+
     private final String prefix;
 
     public TransferDirectoryBridge(StorageRegistry roots,
                                    FileRecordRepository records,
                                    FileLinkService links,
+                                   HugeFileStorage storage,
                                    @Value("${transfer.web.prefix:/transfer}") String prefix) {
         this.roots = roots;
         this.records = records;
         this.links = links;
+        this.storage = storage;
         this.prefix = normalize(prefix);
     }
 
@@ -133,6 +143,44 @@ public class TransferDirectoryBridge {
     /** 当前传输模块的前缀，供页面拼接上传地址 */
     public String prefix() {
         return prefix;
+    }
+
+    // ---------------------------------------------------------------- 分片上传
+
+    /**
+     * 初始化一个分片上传会话。
+     *
+     * <p>目录端点的上传权限由目录自己的会话/公开策略控制，这里不再要求 transfer 的 API Key：
+     * 调用方是同进程的网关，拿到的是「已通过目录鉴权的用户」，不会把传输模块的全量 API 暴露给浏览器。</p>
+     *
+     * <p>同名文件按 {@code RENAME} 处理，与网关原有的「自动追加序号」行为一致。</p>
+     */
+    public HugeInitResult initUpload(String rootId, String relPath, long totalSize, int chunkSize) {
+        try {
+            return storage.init(rootId, relPath, totalSize, chunkSize > 0 ? chunkSize : null,
+                    OverwritePolicy.RENAME, true, null);
+        } catch (BizException e) {
+            throw new GatewayException(400, "DIRECTORY_UPLOAD_REJECTED", e.getMessage());
+        }
+    }
+
+    /** 写一个分片；长度由调用方从请求头取，缺失时传 -1 交给存储层按会话推算 */
+    public ChunkResult writeChunk(String uploadId, int chunkIndex, InputStream in,
+                                  long contentLength, String crc32Hex) {
+        try {
+            return storage.writeChunk(uploadId, chunkIndex, in, contentLength, crc32Hex);
+        } catch (BizException e) {
+            throw new GatewayException(400, "DIRECTORY_UPLOAD_CHUNK_REJECTED", e.getMessage());
+        }
+    }
+
+    /** 合并分片并落盘，返回最终文件（含 fileId，目录页可据此发签名直链） */
+    public UploadedFile completeUpload(String uploadId) {
+        try {
+            return storage.complete(uploadId, null);
+        } catch (BizException e) {
+            throw new GatewayException(400, "DIRECTORY_UPLOAD_COMPLETE_REJECTED", e.getMessage());
+        }
     }
 
     private StorageRegistry.RootEntry requireRoot(String rootId) {

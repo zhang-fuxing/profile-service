@@ -187,11 +187,16 @@ public class DirectoryRenderer implements BodyRenderer {
         return authService.sessionUser(context.request(), context.endpoint().getId(), directory.getAuth()) != null;
     }
 
-    /** 写操作与登录通过表单字段 action 区分，兼容 query 传参；multipart 未声明 action 时按上传处理。 */
+    /**
+     * 写操作与登录通过表单字段 action 区分，兼容 query 传参；multipart 未声明 action 时按上传处理。
+     *
+     * <p>先看 query：分片上传把 {@code action=chunk} 放在 query 上、请求体是裸字节，
+     * 若先去读 form 会把请求体当表单解析掉，后面的存储层只能读到 0 字节。</p>
+     */
     private String action(GatewayRequestContext context) {
-        String value = context.form().get("action");
+        String value = context.query().get("action");
         if (value == null || value.isBlank()) {
-            value = context.query().get("action");
+            value = context.form().get("action");
         }
         if (value == null || value.isBlank()) {
             String contentType = context.request().getContentType();
@@ -852,6 +857,14 @@ public class DirectoryRenderer implements BodyRenderer {
                 ? authService.sessionUser(context.request(), context.endpoint().getId(), directory.getAuth())
                 : null);
         templateContext.setVariable("uploadEnabled", directory.isUpload());
+        // 分片上传只在「配了 transfer + 模块在线」时开放；否则前端继续走单请求流式上传
+        boolean chunkUpload = directory.isUpload() && directory.isTransferConfigured()
+                && transferBridge.getIfAvailable() != null;
+        templateContext.setVariable("chunkUploadEnabled", chunkUpload);
+        templateContext.setVariable("chunkSize", chunkUpload
+                ? directory.getTransfer().effectiveChunkSize() : 0);
+        templateContext.setVariable("chunkBaseUrl", contextPath + "/__gateway/directory-chunks");
+        templateContext.setVariable("chunkDir", displayPath);
         templateContext.setVariable("mkdirEnabled", directory.isMkdir());
         templateContext.setVariable("overwriteEnabled", directory.isOverwrite());
         templateContext.setVariable("maxUploadBytes", directory.getMaxUploadBytes());

@@ -248,5 +248,18 @@ public class DirectoryDefinition {
         public void setChunkSize(long chunkSize) {
             this.chunkSize = chunkSize;
         }
+
+        /**
+         * 实际分片大小：配置为 0 时用 8MB。
+         *
+         * <p>transfer 自己的默认是 64MB，但那是给 API 客户端的；浏览器分片还要经过网关进程，
+         * 8MB 在「单个请求内存占用」和「重传代价」之间更平衡。</p>
+         */
+        public int effectiveChunkSize() {
+            if (chunkSize <= 0) {
+                return 8 * 1024 * 1024;
+            }
+            return chunkSize > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) chunkSize;
+        }
     }
 }

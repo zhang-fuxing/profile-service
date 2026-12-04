@@ -41,6 +41,14 @@
     var maxUploadBytes = uploadForm
         ? (parseInt(uploadForm.getAttribute('data-max-upload-bytes') || '0', 10) || 0)
         : 0;
+    // 服务端配了 directory.transfer 且传输模块在线时，走分片上传；否则沿用整文件流式上传
+    var chunkUpload = uploadForm ? uploadForm.getAttribute('data-chunk-upload') === 'true' : false;
+    var chunkBytes = uploadForm
+        ? (parseInt(uploadForm.getAttribute('data-chunk-size') || '0', 10) || 8 * 1024 * 1024)
+        : 8 * 1024 * 1024;
+    var chunkBaseUrl = uploadForm ? (uploadForm.getAttribute('data-chunk-url') || '') : '';
+    var chunkDir = uploadForm ? (uploadForm.getAttribute('data-chunk-dir') || '') : '';
+    var endpointId = uploadForm ? (uploadForm.getAttribute('data-endpoint-id') || '') : '';
     var queue = [];
     var uploading = false;
     var creating = false;
@@ -288,6 +296,100 @@
         });
     }
 
+    /**
+     * 分片上传：文件切成固定大小，逐片 POST 给网关，网关在同一进程内写进传输模块。
+     *
+     * <p>用到的是传输模块的能力，但凭据不暴露给浏览器：目录页的会话（或公开可写策略）
+     * 由网关判定，网关再用内部 Bean 调存储层，所以这里不需要 transfer 的 API Key。</p>
+     *
+     * <p>断点续传靠 init 返回的 {@code uploaded} 分片号：刷新页面后重新选同一个文件，
+     * 只会补传缺的那几片。</p>
+     */
+    function postChunks(item) {
+        var initUrl = chunkBaseUrl + '/init?endpoint=' + encodeURIComponent(endpointId)
+                + '&dir=' + encodeURIComponent(chunkDir)
+                + '&filename=' + encodeURIComponent(item.name)
+                + '&size=' + item.file.size;
+        return window.fetch(initUrl, {
+            method: 'POST',
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.ok ? response.json() : errorOf(response);
+        }).then(function (info) {
+            if (info.skipped && info.fileId) {
+                reportChunkProgress(item, item.file.size, item.file.size);
+                return null;
+            }
+            var cell = info.chunkSize > 0 ? info.chunkSize : chunkBytes;
+            var uploaded = {};
+            (info.uploaded || []).forEach(function (index) {
+                uploaded[index] = true;
+            });
+            var sent = 0;
+            Object.keys(uploaded).forEach(function (index) {
+                sent += Math.max(0, Math.min(cell, item.file.size - index * cell));
+            });
+            reportChunkProgress(item, sent, item.file.size);
+
+            var chain = Promise.resolve();
+            for (var index = 0; index < info.chunkCount; index++) {
+                if (uploaded[index]) {
+                    continue;
+                }
+                chain = chain.then(uploadChunk(info.uploadId, index, item, cell, function (bytes) {
+                    sent += bytes;
+                    reportChunkProgress(item, sent, item.file.size);
+                }));
+            }
+            return chain.then(function () {
+                var completeUrl = chunkBaseUrl + '/complete?endpoint=' + encodeURIComponent(endpointId)
+                        + '&uploadId=' + encodeURIComponent(info.uploadId);
+                return window.fetch(completeUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin'
+                }).then(function (response) {
+                    return response.ok ? response.json() : errorOf(response);
+                });
+            });
+        });
+    }
+
+    /** 传一片；失败时由浏览器断线重试兜底，服务端已收的片由 uploaded 记录 */
+    function uploadChunk(uploadId, index, item, cell, onBytes) {
+        return function () {
+            var start = index * cell;
+            var end = Math.min(item.file.size, start + cell);
+            var blob = item.file.slice(start, end);
+            var url = chunkBaseUrl + '/chunk?endpoint=' + encodeURIComponent(endpointId)
+                    + '&uploadId=' + encodeURIComponent(uploadId) + '&index=' + index;
+            return window.fetch(url, {
+                method: 'POST',
+                body: blob,
+                credentials: 'same-origin'
+            }).then(function (response) {
+                if (!response.ok) {
+                    return errorOf(response);
+                }
+                onBytes(end - start);
+                return null;
+            }).catch(function (error) {
+                if (error instanceof TypeError) {
+                    throw new Error('分片上传被中断：' + item.name + ' 第 ' + (index + 1) + ' 片');
+                }
+                throw error;
+            });
+        };
+    }
+
+    function reportChunkProgress(item, sent, total) {
+        if (!progressLabel) {
+            return;
+        }
+        var percent = total > 0 ? Math.floor((sent * 100) / total) : 0;
+        progressLabel.textContent = '正在上传 ' + item.name + ' ' + percent + '%（'
+                + formatSize(sent) + ' / ' + formatSize(total) + '）';
+    }
+
     function uploadQueue() {
         if (!uploadForm || uploading || queue.length === 0) {
             return;
@@ -305,7 +407,7 @@
                 if (progressLabel) {
                     progressLabel.textContent = '正在上传 ' + (done + 1) + '/' + total + '：' + item.name;
                 }
-                return postFile(item).then(function () {
+                return (chunkUpload ? postChunks(item) : postFile(item)).then(function () {
                     done++;
                 });
             });

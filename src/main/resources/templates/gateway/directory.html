@@ -379,7 +379,10 @@
             </p>
         </div>
         <form id="upload-form" class="upload-card" method="post" enctype="multipart/form-data"
-              th:attr="action=${actionUrl}, data-max-upload-bytes=${maxUploadBytes}">
+              th:attr="action=${actionUrl}, data-max-upload-bytes=${maxUploadBytes},
+                       data-chunk-upload=${chunkUploadEnabled}, data-chunk-size=${chunkSize},
+                       data-chunk-url=${chunkBaseUrl}, data-chunk-dir=${chunkDir},
+                       data-endpoint-id=${endpointId}">
             <input type="hidden" name="action" value="upload"/>
             <label class="dropzone" id="upload-dropzone">
                 <span class="dz-icon" aria-hidden="true">⬆</span>

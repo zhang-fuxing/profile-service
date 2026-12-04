@@ -23,6 +23,7 @@ import java.util.Comparator;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -207,6 +208,53 @@ class TransferModuleIntegrationTest {
         String location = redirect.headers().firstValue("Location").orElseThrow();
         assertTrue(location.contains("/transfer/api/v1/files/"), location);
 
+        URI target = location.startsWith("http") ? URI.create(location) : uri(location);
+        HttpResponse<String> download = send(HttpRequest.newBuilder(target).GET());
+        assertEquals(200, download.statusCode());
+        assertEquals(content, download.body());
+    }
+
+    /**
+     * 目录页的分片上传：浏览器不需要 transfer 的 API Key，走网关的 chunk-* 动作，
+     * 权限由目录会话/公开策略控制，落盘复用传输模块的分片存储。
+     */
+    @Test
+    void directoryChunkUploadThroughGateway() throws Exception {
+        String content = "chunked-through-gateway";
+        String fileName = "chunk-" + UUID.randomUUID() + ".txt";
+
+        String initUrl = "/__gateway/directory-chunks/init?endpoint=transfer-docs&dir=&filename="
+                + URLEncoder.encode(fileName, StandardCharsets.UTF_8) + "&size=" + content.length();
+        HttpResponse<String> init = send(HttpRequest.newBuilder(uri(initUrl))
+                .POST(HttpRequest.BodyPublishers.noBody()));
+        assertEquals(200, init.statusCode(), init.body());
+        JsonNode session = objectMapper.readTree(init.body());
+        String uploadId = session.path("uploadId").asString();
+        assertFalse(uploadId.isBlank(), "init 应返回 uploadId");
+        assertTrue(session.path("chunkCount").asInt() >= 1);
+
+        HttpResponse<String> chunk = send(HttpRequest.newBuilder(uri(
+                        "/__gateway/directory-chunks/chunk?endpoint=transfer-docs&uploadId="
+                                + uploadId + "&index=0"))
+                .POST(HttpRequest.BodyPublishers.ofString(content)));
+        assertEquals(200, chunk.statusCode(), chunk.body());
+
+        HttpResponse<String> complete = send(HttpRequest.newBuilder(uri(
+                        "/__gateway/directory-chunks/complete?endpoint=transfer-docs&uploadId=" + uploadId))
+                .POST(HttpRequest.BodyPublishers.noBody()));
+        assertEquals(200, complete.statusCode(), complete.body());
+        String fileId = objectMapper.readTree(complete.body()).path("fileId").asString();
+        assertFalse(fileId.isBlank(), "complete 应返回 fileId");
+
+        HttpResponse<String> page = send(HttpRequest.newBuilder(uri("/transfer-docs/")).GET());
+        assertEquals(200, page.statusCode());
+        assertTrue(page.body().contains(fileName), "分片上传完成后目录页应出现该文件");
+        assertTrue(page.body().contains("/transfer/api/v1/files/"));
+
+        HttpResponse<String> redirect = send(HttpRequest.newBuilder(
+                uri("/transfer-docs/" + fileName + "?download=true")).GET());
+        assertEquals(302, redirect.statusCode());
+        String location = redirect.headers().firstValue("Location").orElseThrow();
         URI target = location.startsWith("http") ? URI.create(location) : uri(location);
         HttpResponse<String> download = send(HttpRequest.newBuilder(target).GET());
         assertEquals(200, download.statusCode());
