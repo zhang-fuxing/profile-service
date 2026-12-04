@@ -21,7 +21,8 @@ gateway:
 
   # 接口定义文件，支持通配符与多文件拆分
   endpoint-files:
-    - classpath:gateway/endpoints/*.yml
+    # - classpath:gateway/endpoints/*.yml
+    - file:./endpoints/xinan-service.yml
 
   # 也可以直接在下面写接口，适合临时验证
   endpoints: []
