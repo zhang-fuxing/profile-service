@@ -1,6 +1,6 @@
 ---
 name: profile-service-dev
-description: "维护和扩展 profile-service（Spring Boot 配置化 HTTP mock/gateway）时使用。场景包括：新增/修改响应类型与端点 YAML、目录共享与访问控制、Vue 3 管理台（admin-ui，Vite 打包进 jar / 独立部署）、OpenAPI/Postman/HAR 导入、配置历史回滚、请求录制/回放/断言，以及排查路由、渲染、占位符、热加载和集成测试问题。"
+description: "维护和扩展 profile-service（Spring Boot 配置化 HTTP mock/gateway + 内嵌文件传输模块）时使用。场景包括：新增/修改响应类型与端点 YAML、目录共享与访问控制、Vue 3 管理台（admin-ui）与文件传输控制台（transfer-console）、大文件分片上传与断点下载、传输模块三开关、OpenAPI/Postman/HAR 导入、配置历史回滚、请求录制/回放/断言，以及排查路由、渲染、占位符、热加载和集成测试问题。"
 ---
 
 # Profile Service 开发
@@ -45,6 +45,17 @@ Pop-Location
 
 `npm run build:standalone` 产出 `admin-ui/dist` 用于独立部署；`mvn -Pwith-ui package` 会在 Maven 里跑前两步，需要本机 node。
 
+改文件传输控制台（`transfer-console/`）：
+
+```powershell
+Push-Location transfer-console
+npm install
+npm run build            # = vue-tsc --noEmit && vite build，产物进 ../src/main/resources/console
+Pop-Location
+```
+
+两个前端工程都**不在** `src/main/` 下，产物都入 git；`mvn package` 直接用仓库里的产物，不需要 node。
+
 ## 关键代码地图
 
 | 区域 | 入口 |
@@ -62,6 +73,9 @@ Pop-Location
 | 结果集模板 | `render/FreemarkerTemplateEngine`、`render/TemplateRenderer`（按 `response.template` 分派） |
 | 配置历史/导入 | `EndpointConfigFileService`、`admin/SpecImporter` |
 | 录制/回放/断言 | `RequestRecorder`、`RequestArchive`、`admin/RequestReplayService`、`admin/ResponseAssertionEvaluator` |
+| 传输装配 | `transfer/TransferModuleConfiguration`、`TransferJpaConfiguration`、`TransferWebConfiguration`、`TransferPaths`；配置 `src/main/resources/transfer.yml` |
+| 传输桥（目录端点） | `bridge/TransferDirectoryBridge`（列表 fileId + 签名直链）、`bridge/DirectoryChunkController`（`/__gateway/directory-chunks`）、`render/DirectoryRenderer` 的 `applyTransferLinks`/`redirectToTransfer` |
+| 传输控制台 | 源码 `transfer-console/`（产物 `src/main/resources/console/`）；`kingshine/filetransfer/web/ConsoleGuardInterceptor`、`config/WebMvcConfig`；入口 `GatewayAdminController.health` 的 `transferConsoleUrl` |
 
 ## 请求生命周期（改执行逻辑时按这个顺序想）
 
@@ -174,6 +188,47 @@ endpoints:
 - 缩进体检是纯函数 `scanIndent(text, 2)`，只提示不改内容（自动格式化会丢注释）。多行文本块按首行缩进整体放行，避免误报。`example.yml` 与 `test-endpoints.yml` 必须零告警，改规则先跑这两个文件。
 - 校验错误定位后端在 `support/YamlErrors`：`MarkedYAMLException` → line/column（Mark 是 0-based，要 +1）+ 中文 `hint` + `snippet`；结果通过 `ValidationResult.issues` 返回，`errors` 首条同时带「第 N 行第 M 列」以便纯文本场景。改错误文案时别把行号从 `errors` 里去掉，集成测试断言它以「第 」开头。
 - 测试分工：`AdminSpaIntegrationTest` 验 SPA 入口 302、旧地址跳转与资源映射；`AdminConsoleIntegrationTest` 验认证与配置/导入接口（不再断言页面内容）。
+
+## 传输模块（内嵌）
+
+单仓库、单 Maven 模块、单进程。文件传输服务以「内嵌模块」存在：代码保留原包名 `com.kingshine.filetransfer`，装配层在 `com.zhangfuxing.profileservice.transfer`，对外挂在 `transfer.web.prefix`（默认 `/transfer`）。
+
+- **三个开关**：`modules.transfer.enabled`（总闸：数据源/JPA/`/**` 路由/鉴权过滤器）、`file.storage.console.enabled`（控制台页面）、`directory.transfer.root-id` 之类按端点开（目录端点各自配 `transfer`）。默认全关，关闭时启动行为与只有网关时完全一致。
+- **两套配置**：网关走 `endpoints/*.yml` + `application.yml`；传输模块走 `src/main/resources/transfer.yml` 的 `file.storage.*` + `transfer.datasource` / `transfer.jpa`，**独立元数据库**，不碰网关数据源。`spring.autoconfigure.exclude` 里的 `DataSourceAutoConfiguration`/`HibernateJpaAutoConfiguration` 不能删，否则 Boot 会按 `spring.datasource` 再建一套。
+- **装配**：`TransferModuleConfiguration`、`TransferJpaConfiguration`（`@EnableJpaRepositories` + 显式 EMF）、`TransferWebConfiguration`（`FilterRegistrationBean` 限定 `/transfer/*` + 静态映射）、`TransferDataSourceProperties`、`TransferPaths`。这几个类必须带 `@ConditionalOnProperty(modules.transfer.enabled)`——主应用会扫到 `com.kingshine.*`，漏了注解就是关着也装配。
+- **不要用 `@ConditionalOnBean` 判断仓储**：`@EnableJpaRepositories` 注册晚于条件求值，判断永远不成立，会静默丢桥接。
+- 元数据库建库前要 `TransferPaths.ensureDatabaseDirectory`：Boot 4 不再读 `spring.factories` 的 `EnvironmentPostProcessor`，池子会先于建目录执行。
+
+### 目录端点怎么接的
+
+- 列表：`TransferDirectoryBridge` 按 `relPath` 批量查 `FileRecordRepository`，`DirectoryRenderer` 覆盖 `downloadHref` 为签名直链（`FileLinkService.issue`，单 fileId + 时效）。存量文件没有 fileId 时回落网关流式下载。
+- 上传：**网关代理分片**，不给浏览器发 transfer 票据。前端 `directory.js` 切片 → `POST /__gateway/directory-chunks/{init,chunk,complete}`（`DirectoryChunkController`），由后端调 `HugeFileStorage`。
+- 分片必须走独立路径：`GatewayRequestContextFactory.readBody` 会在网关处理前预读请求体，复用 `POST ?action=chunk` 会读到 0 字节。
+- 路径校验：`RootEntry.realPath().resolve(rel).normalize()` + `startsWith`；`OverwritePolicy` 用 `RENAME`。
+
+### 控制台
+
+- 前端是独立工程 `transfer-console/`（Vue3 + Vite + TS + ant-design-vue，9 个视图），**不在 `src/main/` 下**：`node_modules` 会被 Maven 资源插件当资源扫。与管理台 `admin-ui/` 平级。
+- 构建：`cd transfer-console && npm install && npm run build` → `src/main/resources/console/`（`vite.config.ts` 固定 `outDir`、`base: './'`、`emptyOutDir: true`）。产物入 git。
+- 开发：`npm run dev` 起 5173，`/api` 重写成 `/transfer/api` 代理到 `VITE_API_TARGET`（默认 `http://127.0.0.1:3000`，即主应用端口）。
+- **产物不能放 `static/`**：Boot 无条件暴露，关掉开关也能打开页面。放 `console/` 后只由 `TransferWebConfiguration` 映射 `prefix + "/*.html"`、`prefix + "/favicon.*"`、`prefix + "/assets/**"`。
+- 资源映射写精确的 `/transfer/index.html` 会 404（匹配后剩余路径为空，解析成目录），必须用 `/*.html`。
+- `ConsoleGuardInterceptor` 必须**常驻**注册（`WebMvcConfig`，自身判开关），只在开关为真时注册的话关闭后静态映射仍会命中；关闭时统一 `404 + 40410`，`/transfer` 与 `/transfer/` 302 到 `index.html`。
+- 管理台入口靠 `GET /__gateway/health` 的 `transferConsoleUrl`（开关都开时才返回），`AppHeader.vue` 据此渲染外链，前端不重复判开关。
+
+### 测试
+
+- `TransferModuleIntegrationTest`（8 个）、`TransferConsoleIntegrationTest`（5 个）、`TransferPathsTest`（6 个），全量 118 个。
+- 测试库用 **H2 内存库**（`jdbc:h2:mem:transfer_it_<uuid>;DB_CLOSE_DELAY=-1` + `H2Dialect`）：SQLite 单写者，测试 JVM 内多连接会锁；生产 SQLite 靠 `PRAGMA busy_timeout=5000` 兜。
+- 测试目录 `target/transfer-it`、`target/transfer-console-it` 已 gitignore；清理放 `@DynamicPropertySource`（上下文创建前），放 `@BeforeEach` 会和上下文启动顺序打架。
+- 测试端点 `src/test/resources/gateway/transfer-endpoints.yml`，`path: /transfer-docs/**`，`transfer.root-id: docs`。
+
+### 从 Boot 3.3.5 迁移踩到的
+
+- 健康抽象换了包：`org.springframework.boot.health.contributor.Health` / `HealthIndicator`。
+- MVC starter 是 `spring-boot-starter-webmvc`（不是 `web`）；MVC 用 Jackson 3（`tools.jackson.*`），**不提供 Jackson 2 的 `ObjectMapper` Bean**，需要就在 `TransferModuleConfiguration` 里显式给一个（`transferObjectMapper`）。
+- `spring.factories` 的 `EnvironmentPostProcessor` 不再使用，改显式调用（见 `TransferPaths.ensureDatabaseDirectory`）。
+- 全量测试从 111/112 修到 112/112 的过程都是上面这些包名/装配顺序问题，不是业务逻辑。
 
 ## 测试与排查技巧
 
