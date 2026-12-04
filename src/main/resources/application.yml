@@ -11,6 +11,25 @@ spring:
     error:
       include-message: never
       include-stacktrace: never
+  # 传输模块的配置单独放一份，没有这个文件也能启动（transfer 关闭时）
+  config:
+    import: optional:classpath:transfer.yml
+  # JPA 由 TransferJpaConfiguration 显式装配；不排除的话 Boot 会先按 spring.datasource
+  # 自动建一套 DataSource/EMF，与传输模块的独立元数据库冲突
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
+
+# 模块开关：默认只跑配置驱动端点服务，行为与融合前完全一致
+modules:
+  gateway:
+    enabled: true
+  transfer:
+    # 打开后才会装配传输模块、读取 file.storage.*、创建元数据库
+    enabled: false
+    # 目录端点是否走传输模块的分片上传/下载；transfer 关闭时此项无效
+    directory-bridge: true
 
 gateway:
   # 管理端点：接口清单 / 热加载 / OpenAPI / 健康检查

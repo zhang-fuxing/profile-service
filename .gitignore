@@ -21,6 +21,9 @@ config/local/
 # 录制落盘默认目录（含请求体，可能有敏感数据）
 recordings/
 
+# 传输模块的运行期数据：元数据库、临时区、安全目录（FILE_ROOT 默认指到这里）
+data/
+
 # 管理台前端工程：依赖与独立部署产物不入库，打进 jar 的 spa/ 产物要提交
 admin-ui/node_modules/
 admin-ui/dist/

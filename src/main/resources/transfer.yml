@@ -1,0 +1,140 @@
+# ==========================================================================
+# 文件传输模块配置（modules.transfer.enabled=true 时生效）
+#
+# 与主 application.yml 的分工：
+#   gateway.*          配置驱动端点（主应用）
+#   file.storage.*     传输能力（本文件）
+#   transfer.*         传输模块自身的装配参数（前缀、元数据库、JPA）
+#
+# 部署时不要把密钥写在这里：TRANSFER_INTERNAL_KEY / TRANSFER_SIGN_SECRET
+# 两个环境变量必须覆盖，仓库里的默认值只够本地跑通。
+# ==========================================================================
+
+transfer:
+  # 挂载前缀。网关端点常配 /api/v1/**，不加前缀必然撞路由
+  web:
+    prefix: /transfer
+
+  # 元数据库：独立于 gateway.datasources，JPA 读写、自动建表
+  datasource:
+    url: jdbc:sqlite:${FILE_ROOT:${user.dir}/data/transfer}/meta.db
+    driver-class-name: org.sqlite.JDBC
+    maximum-pool-size: 4
+    minimum-idle: 1
+
+  jpa:
+    ddl-auto: update
+    # SQLite 必须显式指定社区方言，Hibernate 7 无法从连接元数据推断
+    dialect: org.hibernate.community.dialect.SQLiteDialect
+    batch-size: 50
+    time-zone: Asia/Shanghai
+
+file:
+  storage:
+    # 临时区必须与安全目录同分区，否则「完成后原子改名」会退化成跨盘复制
+    temp-dir: ${FILE_ROOT:${user.dir}/data/transfer}/tmp
+    # 单片直传（PUT /upload/one）上限；更大的文件必须走分片
+    max-file-size: 2147483648
+    max-files-per-request: 500
+    max-depth: 10
+    default-overwrite-policy: rename
+
+    # ===== 分片上传：几百 GB 走这里 =====
+    huge:
+      chunk-size: 67108864            # 64MB
+      min-chunk-size: 1048576         # 1MB
+      max-chunk-size: 268435456       # 256MB
+      max-total-size: 1099511627776   # 单文件 1TB，0 表示不限
+      session-idle-hours: 72
+      session-empty-hours: 2
+      orphan-grace-hours: 0
+      allow-sha256-verify: true
+      # 客户端没传 sha256 时，complete 后台补算，记录稍后可当秒传源
+      hash-on-complete: async
+      hash-on-complete-max-size: 1GB
+      hash-backfill-threads: 1
+      hash-backfill-queue: 1000
+      verify-max-sync-size: 256MB
+      # 秒传只认同服务端亲自算过哈希的记录，别关
+      require-verified-instant-source: true
+      chunk-crc: warn
+
+    # ===== 磁盘水位：写满盘会让元数据库和日志一起挂 =====
+    disk:
+      enabled: true
+      warn-ratio: 0.85
+      reject-ratio: 0.95
+      min-free-bytes: 5GB
+      cache-seconds: 5
+
+    # ===== 容量配额：磁盘 / 全局 / 按主体，三层取最严 =====
+    quota:
+      enabled: true
+      total-limit: 0
+      default-subject-limit: 0
+      cache-seconds: 10
+      rules: []
+
+    # ===== 鉴权 =====
+    auth:
+      enabled: true
+      # 配置里出现内置默认 Key 时直接启动失败；生产必须换掉下面的 internal key
+      reject-default-key: true
+      keys:
+        - name: internal
+          key: ${TRANSFER_INTERNAL_KEY:local-dev-only-change-me}
+          admin: true
+          session-type: SHORT
+      signature:
+        secret: ${TRANSFER_SIGN_SECRET:local-dev-sign-secret-change-me}
+        default-expire-seconds: 3600
+        max-expire-seconds: 86400
+      session:
+        ttl-minutes: 30
+        long-ttl-minutes: 480
+        cookie-name: ft_session
+        # 反向代理终结 TLS 时改成 true
+        cookie-secure: false
+      dynamic-key:
+        enabled: true
+        allow-admin-grant: true
+        max-total: 200
+        max-expires-days: 3650
+
+    # ===== 限速与并发（0 一律表示不限）=====
+    subject: ip
+    limit:
+      enabled: true
+      default-upload-speed: 0
+      default-subject-upload-speed: 0
+      default-subject-download-speed: 0
+      max-active-uploads-per-subject: 0
+      idle-evict-minutes: 30
+      rules: []
+
+    # ===== 审计 =====
+    audit:
+      enabled: true
+      skip-chunk-requests: true
+      retention-days: 180
+
+    # ===== 回收站 =====
+    recycle:
+      retention-days: 7
+
+    # ===== 控制台 =====
+    # 融合后页面产物未迁入（原 web/ 构建的静态站点），先关闭；
+    # 打开前需要把产物放进 static/transfer/ 并调整资源映射
+    console:
+      enabled: false
+
+    # ===== 安全目录白名单：客户端只能选 id，不能自填路径 =====
+    safe-roots:
+      - id: docs
+        name: 文档库
+        path: ${FILE_ROOT:${user.dir}/data/transfer}/docs
+        allowed-ext: [pdf, docx, doc, xlsx, xls, pptx, txt, md, png, jpg, jpeg, zip]
+      - id: share
+        name: 共享盘
+        path: ${FILE_ROOT:${user.dir}/data/transfer}/share
+        allowed-ext: []
