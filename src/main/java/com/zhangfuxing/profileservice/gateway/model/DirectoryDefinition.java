@@ -64,6 +64,15 @@ public class DirectoryDefinition {
     /** 目录访问凭据；未配置时目录公开可访问。 */
     private DirectoryAuthDefinition auth;
 
+    /**
+     * 可选：把该目录接到文件传输模块，复用它的分片上传与断点下载。
+     *
+     * <p>不配置时目录行为与融合前完全一致（本地流式读写）。配置后：
+     * 列表里能查到 fileId 的文件，下载改为 transfer 的签名直链；
+     * 上传与分片协议由 bridge 包处理。</p>
+     */
+    private TransferOptions transfer;
+
     public String getPath() {
         return path;
     }
@@ -184,5 +193,60 @@ public class DirectoryDefinition {
     /** 是否允许任何写操作（上传或新建目录）。 */
     public boolean isWritable() {
         return upload || mkdir;
+    }
+
+    public TransferOptions getTransfer() {
+        return transfer;
+    }
+
+    public void setTransfer(TransferOptions transfer) {
+        this.transfer = transfer;
+    }
+
+    /** 是否配置了传输模块桥接（rootId 非空才生效）。 */
+    public boolean isTransferConfigured() {
+        return transfer != null && transfer.getRootId() != null && !transfer.getRootId().isBlank();
+    }
+
+    /**
+     * 目录与传输模块的对接参数。
+     *
+     * <p>{@code root-id} 必须与 {@code file.storage.safe-roots[].id} 一致；
+     * 两个 path 指向同一目录时，浏览与落盘才不会分叉。</p>
+     */
+    public static class TransferOptions {
+
+        /** 传输模块的安全目录 id，例如 docs */
+        private String rootId;
+
+        /** 上传模式：{@code chunked}（分片，默认）或 {@code proxy}（网关代理单片直传） */
+        private String mode = "chunked";
+
+        /** 分片大小，0 表示用 transfer 的默认值（64MB） */
+        private long chunkSize;
+
+        public String getRootId() {
+            return rootId;
+        }
+
+        public void setRootId(String rootId) {
+            this.rootId = rootId;
+        }
+
+        public String getMode() {
+            return mode;
+        }
+
+        public void setMode(String mode) {
+            this.mode = mode;
+        }
+
+        public long getChunkSize() {
+            return chunkSize;
+        }
+
+        public void setChunkSize(long chunkSize) {
+            this.chunkSize = chunkSize;
+        }
     }
 }

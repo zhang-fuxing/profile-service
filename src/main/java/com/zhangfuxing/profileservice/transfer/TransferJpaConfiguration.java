@@ -61,7 +61,17 @@ public class TransferJpaConfiguration {
         dataSource.setMaximumPoolSize(properties.getMaximumPoolSize());
         dataSource.setMinimumIdle(properties.getMinimumIdle());
         dataSource.setConnectionTimeout(properties.getConnectionTimeoutMs());
+        if (isSqlite(properties.getUrl())) {
+            // SQLite 同一时刻只允许一个写者。上传/续传与统计任务会短暂抢写锁，
+            // 驱动默认立刻抛 SQLITE_BUSY；这里改成等一会儿，把瞬时冲突变成排队。
+            dataSource.setConnectionInitSql("PRAGMA busy_timeout=5000");
+        }
         return dataSource;
+    }
+
+    /** 是否为 SQLite 连接串（内置默认库，也是唯一需要单独调写锁行为的库） */
+    private static boolean isSqlite(String url) {
+        return url != null && url.startsWith("jdbc:sqlite:");
     }
 
     /**

@@ -1,0 +1,18 @@
+version: "1.0"
+
+# 传输模块集成测试专用：一个接到 transfer 安全目录的目录端点。
+# 路径与 TransferModuleIntegrationTest 里 file.storage.safe-roots[0] 指向同一个 target 目录。
+endpoints:
+  - id: transfer-docs
+    path: /transfer-docs/**
+    methods: [GET, POST]
+    response:
+      type: directory
+      directory:
+        path: ./target/transfer-it/docs
+        listing: true
+        download: true
+        upload: false
+        transfer:
+          root-id: docs
+          mode: chunked

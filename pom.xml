@@ -118,6 +118,13 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 测试用内存库：SQLite 是单写者文件库，测试 JVM 里多个上下文/残留 -journal
+             会让首次写入偶发 SQLITE_BUSY，用 H2 内存库把「装配与桥接」和「库实现」解耦 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

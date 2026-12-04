@@ -516,6 +516,20 @@ public class ConfigValidator {
                         errors.add(label + ": directory.auth.session-ttl-minutes 必须大于 0");
                     }
                 }
+                if (directory != null && directory.getTransfer() != null) {
+                    DirectoryDefinition.TransferOptions transfer = directory.getTransfer();
+                    if (isBlank(transfer.getRootId())) {
+                        errors.add(label + ": directory.transfer.root-id 不能为空，"
+                                + "且必须与 file.storage.safe-roots[].id 一致");
+                    }
+                    if (transfer.getMode() != null && !"chunked".equalsIgnoreCase(transfer.getMode())
+                            && !"proxy".equalsIgnoreCase(transfer.getMode())) {
+                        errors.add(label + ": directory.transfer.mode 只支持 chunked 或 proxy");
+                    }
+                    if (transfer.getChunkSize() < 0) {
+                        errors.add(label + ": directory.transfer.chunk-size 不能为负数");
+                    }
+                }
                 if (!path.endsWith("/**")) {
                     errors.add(label + ": 使用 directory 响应时 path 必须以 /** 结尾，"
                             + "才能把子路径映射到目录内文件");

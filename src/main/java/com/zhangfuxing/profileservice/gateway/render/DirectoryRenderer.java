@@ -1,5 +1,6 @@
 package com.zhangfuxing.profileservice.gateway.render;
 
+import com.zhangfuxing.profileservice.bridge.TransferDirectoryBridge;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryAuthDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ResponseDefinition;
@@ -10,6 +11,7 @@ import com.zhangfuxing.profileservice.gateway.request.UploadedFile;
 import com.zhangfuxing.profileservice.gateway.support.GatewayException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriUtils;
@@ -92,12 +94,22 @@ public class DirectoryRenderer implements BodyRenderer {
 
     private final DirectoryAuthService authService;
 
+    /**
+     * 传输模块桥。transfer 关闭时为空，目录行为与融合前一致。
+     *
+     * <p>这里是可选依赖，不能用构造参数直接注入 {@code TransferDirectoryBridge}：
+     * 该 Bean 只在 {@code modules.transfer.enabled=true} 时存在。</p>
+     */
+    private final ObjectProvider<TransferDirectoryBridge> transferBridge;
+
     public DirectoryRenderer(PlaceholderResolver placeholderResolver,
                              TemplateEngine templateEngine,
-                             DirectoryAuthService authService) {
+                             DirectoryAuthService authService,
+                             ObjectProvider<TransferDirectoryBridge> transferBridge) {
         this.placeholderResolver = placeholderResolver;
         this.templateEngine = templateEngine;
         this.authService = authService;
+        this.transferBridge = transferBridge;
     }
 
     @Override
@@ -808,6 +820,7 @@ public class DirectoryRenderer implements BodyRenderer {
         int depth = displayPath.isEmpty() ? 0 : displayPath.split("/").length;
         Listing listing = listEntries(directory, root, real);
         List<Map<String, Object>> entries = listing.entries();
+        applyTransferLinks(directory, root, entries);
         boolean truncated = listing.truncated();
 
         long fileCount = entries.stream().filter(entry -> !(Boolean) entry.get("directory")).count();
@@ -946,6 +959,11 @@ public class DirectoryRenderer implements BodyRenderer {
                             HttpServletResponse response,
                             Path real,
                             boolean indexMode) throws IOException {
+        // 有传输模块文件记录的，直接签一个短时效直链让浏览器去下载：
+        // Range、断点、限速都由 transfer 处理，网关不再占着线程搬几百 GB
+        if (!indexMode && redirectToTransfer(directory, context, response, real)) {
+            return;
+        }
         long length = Files.size(real);
         if (directory.getMaxFileBytes() > 0 && length > directory.getMaxFileBytes()) {
             throw new GatewayException(413, "DIRECTORY_FILE_TOO_LARGE",
@@ -1012,6 +1030,31 @@ public class DirectoryRenderer implements BodyRenderer {
                 inputStream.transferTo(response.getOutputStream());
             }
         }
+    }
+
+    /**
+     * 尝试把本次下载转成 transfer 的签名直链。
+     *
+     * @return true 表示已写出 302，调用方应立即返回；false 表示该文件没有传输记录，继续本地流
+     */
+    private boolean redirectToTransfer(DirectoryDefinition directory,
+                                       GatewayRequestContext context,
+                                       HttpServletResponse response,
+                                       Path real) throws IOException {
+        TransferDirectoryBridge bridge = transferBridge == null ? null : transferBridge.getIfAvailable();
+        if (bridge == null || !directory.isTransferConfigured()) {
+            return false;
+        }
+        Path root = resolveRoot(placeholderResolver.render(directory.getPath(), context));
+        bridge.validateResolvedRoot(directory, root);
+        String relPath = root.relativize(real).toString().replace('\\', '/');
+        String fileId = bridge.fileIds(directory.getTransfer().getRootId(), List.of(relPath)).get(relPath);
+        if (fileId == null) {
+            return false;
+        }
+        response.setStatus(302);
+        response.setHeader(HttpHeaders.LOCATION, bridge.signedDownloadUrl(fileId));
+        return true;
     }
 
     private void writeRange(Path file, HttpServletResponse response, long start, long length)
@@ -1133,7 +1176,7 @@ public class DirectoryRenderer implements BodyRenderer {
                     truncated = true;
                     break;
                 }
-                entries.add(entry(name, childReal, childDirectory));
+                entries.add(entry(name, childReal, childDirectory, root));
             }
         } catch (AccessDeniedException ex) {
             throw new GatewayException(403, "DIRECTORY_FORBIDDEN", "没有权限读取该目录");
@@ -1142,12 +1185,50 @@ public class DirectoryRenderer implements BodyRenderer {
         return new Listing(entries, truncated);
     }
 
-    private Map<String, Object> entry(String name, Path real, boolean directory) {
+    /**
+     * 给目录列表补上传输模块的 fileId 与签名下载链接。
+     *
+     * <p>只对「有文件记录」的条目生效：直接拷进磁盘、没经过传输模块的文件没有 fileId，
+     * 链接保持网关自己的下载地址，行为不变。</p>
+     */
+    private void applyTransferLinks(DirectoryDefinition directory, Path root,
+                                    List<Map<String, Object>> entries) {
+        TransferDirectoryBridge bridge = transferBridge == null ? null : transferBridge.getIfAvailable();
+        if (bridge == null || !directory.isTransferConfigured() || entries.isEmpty()) {
+            return;
+        }
+        bridge.validateResolvedRoot(directory, root);
+        String rootId = directory.getTransfer().getRootId();
+        List<String> relPaths = entries.stream()
+                .filter(item -> !(Boolean) item.get("directory"))
+                .filter(item -> item.get("relPath") instanceof String)
+                .map(item -> (String) item.get("relPath"))
+                .toList();
+        if (relPaths.isEmpty()) {
+            return;
+        }
+        Map<String, String> ids = bridge.fileIds(rootId, relPaths);
+        for (Map<String, Object> item : entries) {
+            if (!(item.get("relPath") instanceof String relPath)) {
+                continue;
+            }
+            String fileId = ids.get(relPath);
+            if (fileId != null) {
+                item.put("fileId", fileId);
+                // 覆盖网关自己的相对下载地址：浏览器直接走 transfer，Range/限速/断点都由它处理
+                item.put("downloadHref", bridge.signedDownloadUrl(fileId));
+            }
+        }
+    }
+
+    private Map<String, Object> entry(String name, Path real, boolean directory, Path root) {
         String href = UriUtils.encodePathSegment(name, StandardCharsets.UTF_8) + (directory ? "/" : "");
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", name);
         entry.put("directory", directory);
         entry.put("href", href);
+        // 相对根路径：只给桥接层查 fileId 用，模板不展示
+        entry.put("relPath", root.relativize(real).toString().replace('\\', '/'));
         entry.put("icon", icon(name, directory));
         entry.put("kind", directory ? "文件夹" : "文件");
         long size = 0;
