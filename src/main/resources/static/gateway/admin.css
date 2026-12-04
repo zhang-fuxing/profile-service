@@ -123,6 +123,112 @@
     outline: none;
   }
   .config-editor:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+  /* YAML 编辑器：行号栏与文本域并排，边框画在容器上，聚焦态也只高亮容器一次 */
+  .yaml-shell {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #0f172a;
+    overflow: hidden;
+  }
+  .yaml-shell:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+  .yaml-gutter {
+    flex: none;
+    min-width: 48px;
+    padding: 14px 10px 14px 12px;
+    border-right: 1px solid rgba(148, 163, 184, .16);
+    background: #0b1222;
+    color: #64748b;
+    font: 13px/1.65 ui-monospace, Consolas, "Cascadia Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    user-select: none;
+    overflow: hidden;
+  }
+  .yaml-gutter-inner { will-change: transform; }
+  .yaml-gutter-line { cursor: pointer; }
+  .yaml-gutter-line:hover { color: #cbd5e1; }
+  .yaml-gutter-line.is-active { color: #7dd3fc; }
+  .yaml-input.config-editor {
+    flex: 1;
+    width: auto;
+    height: 520px;
+    min-height: 420px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    resize: vertical;
+    /* 行号必须与视觉行一一对应，因此禁止软换行，长行走横向滚动 */
+    white-space: pre;
+    overflow: auto;
+  }
+  .yaml-input.config-editor:focus { box-shadow: none; }
+  .yaml-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .yaml-status.ok { color: var(--ok); }
+  .yaml-status.warn { color: var(--warn); }
+  .yaml-status.err { color: var(--err); }
+  .yaml-status-head { font-weight: 600; }
+  .yaml-status-more { color: var(--muted); }
+  .yaml-issue {
+    padding: 2px 8px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .yaml-issue:hover { background: rgba(148, 163, 184, .18); }
+  .editor-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .editor-tools .hint { margin-right: auto; }
+  .editor-tools select {
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    font: inherit;
+  }
+  .config-issue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .config-issue {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 10px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, .65);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .config-issue code {
+    font: 12px/1.5 ui-monospace, Consolas, "Cascadia Mono", monospace;
+    opacity: .85;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
   .config-result {
     display: none;
     margin-top: 10px;

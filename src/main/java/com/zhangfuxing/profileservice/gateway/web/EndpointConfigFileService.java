@@ -6,6 +6,8 @@ import com.zhangfuxing.profileservice.gateway.core.GatewayRegistry;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
 import com.zhangfuxing.profileservice.gateway.support.ConfigValidator;
 import com.zhangfuxing.profileservice.gateway.support.GatewayException;
+import com.zhangfuxing.profileservice.gateway.support.YamlErrors;
+import com.zhangfuxing.profileservice.gateway.support.YamlIssue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
@@ -104,10 +106,11 @@ public class EndpointConfigFileService {
                     ids.add(endpoint.getId());
                 }
             }
-            return new ValidationResult(errors.isEmpty(), parsed.size(), ids, errors);
+            return new ValidationResult(errors.isEmpty(), parsed.size(), ids, errors, List.of());
         } catch (Exception ex) {
-            List<String> errors = List.of(message(ex));
-            return new ValidationResult(false, 0, List.of(), errors);
+            // 语法/绑定错误翻译成「第 N 行第 M 列」的中文提示，前端据此在编辑器里定位到出错行。
+            YamlIssue issue = YamlErrors.describe(ex, content);
+            return new ValidationResult(false, 0, List.of(), List.of(issue.summary()), List.of(issue));
         }
     }
 
@@ -346,11 +349,6 @@ public class EndpointConfigFileService {
         }
     }
 
-    private String message(Exception ex) {
-        String message = ex.getMessage();
-        return message == null || message.isBlank() ? ex.getClass().getSimpleName() : message;
-    }
-
     public record ConfigFileInfo(String name,
                                  String path,
                                  boolean writable,
@@ -367,7 +365,8 @@ public class EndpointConfigFileService {
     public record ValidationResult(boolean valid,
                                    int endpointCount,
                                    List<String> endpointIds,
-                                   List<String> errors) {
+                                   List<String> errors,
+                                   List<YamlIssue> issues) {
     }
 
     public record SaveResult(boolean saved,

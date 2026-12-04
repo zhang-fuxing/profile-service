@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -132,6 +133,28 @@ class AdminConfigSaveIntegrationTest {
         assertEquals(400, save.statusCode());
         assertEquals("CONFIG_FILE_INVALID", objectMapper.readTree(save.body()).get("code").asText());
         assertEquals(before, Files.readString(CONFIG, StandardCharsets.UTF_8));
+    }
+
+    /** 校验接口要给出可直接定位的行号与中文提示，供管理台跳转。 */
+    @Test
+    void validateReportsLineNumberForIndentationError() throws Exception {
+        String broken = "endpoints:\n"
+                + "  - id: broken-indent\n"
+                + "    path: /broken\n"
+                + "   response:\n"
+                + "      type: json\n";
+        HttpResponse<String> response = exchange("POST", "/__gateway/config-files/editable.yml/validate",
+                Map.of("X-Admin-Token", "test-admin-token", "Content-Type", "text/plain;charset=UTF-8"), broken);
+        assertEquals(200, response.statusCode(), response.body());
+        JsonNode result = objectMapper.readTree(response.body());
+        assertFalse(result.get("valid").asBoolean(), response.body());
+
+        JsonNode issues = result.get("issues");
+        assertTrue(issues != null && issues.size() >= 1, "应返回定位信息: " + response.body());
+        JsonNode issue = issues.get(0);
+        assertTrue(issue.get("line").asInt() >= 1, response.body());
+        assertTrue(issue.get("hint").asText().matches("(?s).*[\\u4e00-\\u9fa5].*"), response.body());
+        assertTrue(result.get("errors").get(0).asText().startsWith("第 "), response.body());
     }
 
     @Test

@@ -41,7 +41,7 @@ $env:JAVA_HOME='D:\env\java\17'
 | 请求执行链 | `GatewayEndpointExecutor`、`GatewayRequestContextFactory`、`GatewayParamResolver`、`ScenarioSelector` |
 | 渲染 | `render/BodyRenderer`、`ResponseRendererRegistry`、各 `*Renderer` |
 | 配置 | `config/EndpointConfigLoader`、`EndpointDefinition`、`ResponseDefinition`、`support/ConfigValidator` |
-| 管理台页面 | `web/AdminPageController`、`templates/gateway/pages/*.html`、`static/gateway/admin-*.js` |
+| 管理台页面 | `web/AdminPageController`、`templates/gateway/pages/*.html`、`static/gateway/admin-*.js`；配置页编辑器增强在 `static/gateway/admin-yaml-editor.js` |
 | 管理 API | `web/GatewayAdminController`；认证 `GatewayAdminAuthFilter`、`AdminAuthService` |
 | 目录共享 | `DirectoryDefinition`、`render/DirectoryRenderer`、`render/DirectoryAuthService`、`templates/gateway/directory.html`、`directory-login.html` |
 | 目录写操作 | `DirectoryRenderer.handleWrite`（上传/新建目录） + `static/gateway/directory.js`；大文件走 `DirectoryUploadRequest` + `storeStreamedFile` 流式落盘 |
@@ -138,6 +138,10 @@ endpoints:
 - 页面认证：`admin-token` 非空时登录后签发 HttpOnly `GW_ADMIN_SESSION` Cookie；接口也接受 `X-Admin-Token`。
 - 配置页保存前先 `validate`，保存后刷新历史；导入只接受 OpenAPI/Postman/HAR 的 **JSON**，不支持 YAML。
 - 历史备份在配置文件同目录 `.config-history/<文件名>/`，每文件最多 100 份。
+- 配置页编辑器是 `admin-yaml-editor.js`（零依赖）挂在 `#config-editor` 上：行号栏不是独立滚动容器，而是内部 `.yaml-gutter-inner` 用 `translateY(-scrollTop)` 平移，改这里别再回到 `gutter.scrollTop`（可滚范围不同会卡住、错行）。`wrap="off"` + `white-space: pre` 必须保留，软换行会让行号与视觉行对不上。
+- 编辑行为用 `setRangeText` 而不是 `value=`，为了保住浏览器撤销栈；`setRangeText` **不会派发 `input` 事件**，所以每次改文本后要显式调用 `afterEdit()`（行号、滚动、体检）。
+- 缩进体检是纯函数 `GatewayYamlEditor.scanIndent(text, 2)`，只提示不改内容（自动格式化会丢注释）。多行文本块按首行缩进整体放行，避免误报。`example.yml` 与 `test-endpoints.yml` 必须零告警，改规则先跑这两个文件。
+- 校验错误定位后端在 `support/YamlErrors`：`MarkedYAMLException` → line/column（Mark 是 0-based，要 +1）+ 中文 `hint` + `snippet`；结果通过 `ValidationResult.issues` 返回，`errors` 首条同时带「第 N 行第 M 列」以便纯文本场景。改错误文案时别把行号从 `errors` 里去掉，集成测试断言它以「第 」开头。
 
 ## 测试与排查技巧
 

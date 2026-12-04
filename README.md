@@ -175,7 +175,7 @@ curl -X POST -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/req
 
 - `http://localhost:3000/__gateway/ui`：接口概览、搜索/来源过滤、重载、OpenAPI、故障注入与内存数据清理。
 - `http://localhost:3000/__gateway/ui/requests`：请求记录、详情、回放 YAML 与一键重放（按端点断言显示 PASS/FAIL）。
-- `http://localhost:3000/__gateway/ui/config`：端点配置文件查看、编辑、校验、保存、历史版本回滚，以及 OpenAPI/Postman/HAR 导入预览。
+- `http://localhost:3000/__gateway/ui/config`：端点配置文件查看、编辑、校验、保存、历史版本回滚，以及 OpenAPI/Postman/HAR 导入预览。编辑器带行号与缩进辅助（Tab/Shift+Tab 整块缩进、Enter 自动跟随、粘贴 Tab 自动转空格、实时缩进体检），校验失败按「第 N 行第 M 列」定位并可点击跳转。
 
 配置了 `admin-token` 时，页面会先显示登录页，输入令牌后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。配置文件保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，保存成功后自动热加载，失败则回滚原文件；写盘前会自动备份到同目录 `.config-history/<文件名>/`，最多保留 100 份；classpath 内的配置只读。
 

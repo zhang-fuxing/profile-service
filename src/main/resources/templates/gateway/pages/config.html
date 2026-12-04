@@ -24,7 +24,23 @@
   <div class="hint" style="margin-bottom:10px">
     保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，覆盖接口 id、路由冲突与占位符等规则；保存成功后自动重载，失败则回滚原文件。classpath 内资源只读。
   </div>
-  <textarea id="config-editor" class="config-editor" spellcheck="false" placeholder="选择配置文件后加载内容…"></textarea>
+  <div class="editor-tools">
+    <span class="hint">Tab / Shift+Tab 整块缩进 2 空格 · Enter 自动跟随缩进 · Ctrl+S 保存</span>
+    <select id="config-template" title="插入常用配置片段">
+      <option value="json">JSON 端点</option>
+      <option value="soap">SOAP 信封入参</option>
+      <option value="proxy">代理透传</option>
+      <option value="directory">目录共享</option>
+    </select>
+    <button id="config-template-insert" type="button">插入片段</button>
+    <button id="config-tab-fix" type="button" title="把行首缩进里的 Tab 换成 2 个空格">Tab 转空格</button>
+  </div>
+  <div class="yaml-shell">
+    <div id="config-gutter" class="yaml-gutter" aria-hidden="true"></div>
+    <textarea id="config-editor" class="config-editor yaml-input" spellcheck="false" wrap="off"
+              placeholder="选择配置文件后加载内容…"></textarea>
+  </div>
+  <div id="config-indent-status" class="yaml-status ok"></div>
   <div id="config-result" class="config-result"></div>
 
   <section class="history">
@@ -66,6 +82,7 @@
 
 <div id="toast"></div>
 <script th:src="@{/gateway/admin-common.js}"></script>
+<script th:src="@{/gateway/admin-yaml-editor.js}"></script>
 <script th:src="@{/gateway/admin-config.js}"></script>
 </body>
 </html>
