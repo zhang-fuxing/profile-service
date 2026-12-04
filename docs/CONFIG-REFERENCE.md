@@ -13,8 +13,7 @@
 | --- | --- | --- | --- |
 | `admin-path` | string | `/__gateway` | 管理端点前缀 |
 | `admin-enabled` | bool | `true` | 是否启用管理端点 |
-| `admin-token` | string | 空 | 非空时所有管理 API 需请求头 `X-Admin-Token` 或登录后签发的 HttpOnly 会话 Cookie；`/`、`/ui` 未登录时返回登录页，`/health` 保持公开。为空表示开发模式不鉴权 |
-| `admin-ui` | string | `spa` | 管理台前端实现：`spa` 用 `admin-ui/` 构建出的单页应用，`legacy` 回退到内置 Thymeleaf 页面 |
+| `admin-token` | string | 空 | 非空时所有管理 API 需请求头 `X-Admin-Token` 或登录后签发的 HttpOnly 会话 Cookie；`/ui/**` 放行由前端弹令牌入口，`/health` 保持公开。为空表示开发模式不鉴权 |
 | `endpoint-files` | list | — | 接口文件位置，支持 `classpath:gateway/endpoints/*.yml`、`file:./config/*.yml` |
 | `endpoints` | list | `[]` | 直接内联的接口定义，适合临时验证 |
 | `fail-fast` | bool | `true` | 配置校验失败是否阻止启动 |
@@ -47,7 +46,7 @@
 
 | 路径 | 方法 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
-| `/`、`/ui` | GET | 是 | 接口概览页：接口清单、搜索、来源过滤、重载、OpenAPI、故障注入；`admin-ui=spa` 时 302 到 `/ui/` 由单页应用接管 |
+| `/`、`/ui` | GET | 是 | 302 到 `/ui/`，由单页应用接管（无尾斜杠必须跳转，否则相对资源会解析到上一级） |
 | `/ui/` | GET | 是 | 单页应用入口（返回构建产物 index.html）；未登录时由前端展示令牌入口 |
 | `/ui/requests` | GET | 是 | 请求记录页；`spa` 模式下 302 到 `#/requests` |
 | `/ui/config` | GET | 是 | 配置文件页；`spa` 模式下 302 到 `#/config` |
@@ -79,7 +78,7 @@
 
 ### 1.2 管理台前端工程（admin-ui）
 
-管理台是独立的 Vue 3 + Vite + TypeScript 工程，源码在 `admin-ui/`，**不再依赖 Thymeleaf 渲染数据**：后端只发 index.html，页面数据全部走上面的管理 API。
+管理台是独立的 Vue 3 + Vite + TypeScript 工程，源码在 `admin-ui/`，页面由浏览器渲染：后端只发 index.html，页面数据全部走上面的管理 API。旧的 Thymeleaf 管理台页面与 `static/gateway/admin-*.js` 已移除，Thymeleaf 只保留给目录共享页。
 
 ```bash
 cd admin-ui
@@ -107,8 +106,6 @@ npm run typecheck        # vue-tsc --noEmit
      并把 `gateway.cors.allowed-origins` 收窄到静态站点来源。
 
 路由用 hash（`#/endpoints`、`#/requests`、`#/config`），因此刷新任意页面都不会 404，也不需要后端配置 history fallback；`admin-path` 改名后旧地址会自动 302 到对应 hash 路由。
-
-`gateway.admin-ui=legacy` 可回退到内置 Thymeleaf 页面，用于过渡期比对，旧页面模板与脚本暂时保留。
 
 ## 2. 接口文件
 
@@ -650,7 +647,7 @@ response:
 
 ## 4.1 在管理台改配置：缩进与错误定位
 
-配置页的编辑器是原生 textarea 的增强版（`static/gateway/admin-yaml-editor.js`，零第三方依赖），专门解决「网页里手写 YAML 缩进容易写坏」：
+配置页的编辑器是原生 textarea 的增强版（`admin-ui/src/lib/yaml-editor.ts`，零第三方依赖），专门解决「网页里手写 YAML 缩进容易写坏」：
 
 | 操作 | 行为 |
 | --- | --- |

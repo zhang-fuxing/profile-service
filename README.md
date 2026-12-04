@@ -190,8 +190,6 @@ npm run build:standalone  # 产物写进 admin-ui/dist，交给 nginx 等静态�
 - **打进 jar**：默认 `mvn package` 直接用仓库里已提交的产物，构建机不需要 node；改了前端源码后执行 `mvn -Pwith-ui package` 现场重建。
 - **分开部署**：静态服务器托管 `dist/`，把 `/__gateway` 反代到后端即可（同源零配置）；不方便反代时在 `dist/index.html` 的 `<head>` 注入 `window.__GATEWAY_ADMIN__={apiBase:"http://host:port/__gateway"}`，并把 `gateway.cors.allowed-origins` 收窄到站点来源。
 
-`gateway.admin-ui=legacy` 可回退到旧的 Thymeleaf 页面，旧模板与脚本暂时保留一个版本周期。
-
 配置了 `admin-token` 时，页面会先显示令牌入口，提交后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。配置文件保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，保存成功后自动热加载，失败则回滚原文件；写盘前会自动备份到同目录 `.config-history/<文件名>/`，最多保留 100 份；classpath 内的配置只读。
 
 ## 配置入口

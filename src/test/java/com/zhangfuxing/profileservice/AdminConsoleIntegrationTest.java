@@ -22,13 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 管理台认证与配置文件读写接口测试：使用独立上下文配置非空 admin-token。
+ * 管理台认证与配置接口测试：使用独立上下文配置非空 admin-token。
  *
- * <p>页面断言针对内置 Thymeleaf 实现，因此显式关闭单页应用；SPA 入口见
- * {@link AdminSpaIntegrationTest}。</p>
+ * <p>页面本身是单页应用外壳，入口与静态资源断言见 {@link AdminSpaIntegrationTest}。</p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"gateway.admin-token=test-admin-token", "gateway.admin-ui=legacy"})
+        properties = "gateway.admin-token=test-admin-token")
 @ActiveProfiles("test")
 class AdminConsoleIntegrationTest {
 
@@ -43,65 +42,6 @@ class AdminConsoleIntegrationTest {
             .build();
 
     @Test
-    void splitPagesAndStaticAssetsAreServed() throws Exception {
-        HttpResponse<String> endpoints = exchange("GET", "/__gateway/ui",
-                Map.of("X-Admin-Token", "test-admin-token"), null);
-        assertEquals(200, endpoints.statusCode());
-        assertTrue(endpoints.body().contains("/__gateway/ui/requests"));
-        assertTrue(endpoints.body().contains("/__gateway/ui/config"));
-        assertTrue(endpoints.body().contains("admin-endpoints.js"));
-
-        HttpResponse<String> requests = exchange("GET", "/__gateway/ui/requests",
-                Map.of("X-Admin-Token", "test-admin-token"), null);
-        assertEquals(200, requests.statusCode());
-        assertTrue(requests.body().contains("req-search"));
-        assertTrue(requests.body().contains("请求记录"));
-
-        HttpResponse<String> config = exchange("GET", "/__gateway/ui/config",
-                Map.of("X-Admin-Token", "test-admin-token"), null);
-        assertEquals(200, config.statusCode());
-        assertTrue(config.body().contains("config-editor"));
-        assertTrue(config.body().contains("端点配置文件"));
-
-        HttpResponse<String> css = exchange("GET", "/gateway/admin.css", Map.of(), null);
-        assertEquals(200, css.statusCode());
-        assertTrue(css.headers().firstValue("Content-Type").orElse("").startsWith("text/css"));
-
-        HttpResponse<String> script = exchange("GET", "/gateway/admin-common.js", Map.of(), null);
-        assertEquals(200, script.statusCode());
-        assertTrue(script.headers().firstValue("Content-Type").orElse("").contains("javascript"));
-
-        HttpResponse<String> login = exchange("GET", "/__gateway/ui/requests", Map.of(), null);
-        assertEquals(200, login.statusCode());
-        assertTrue(login.body().contains("管理令牌"));
-        assertFalse(login.body().contains("req-search"));
-    }
-
-    @Test
-    void copyHelperFallsBackWhenClipboardApiIsUnavailable() throws Exception {
-        HttpClient client = HttpClient.newHttpClient();
-
-        // navigator.clipboard 只在安全上下文存在，内网 http 部署时必须走 execCommand 兜底
-        HttpResponse<String> common = client.send(HttpRequest.newBuilder(
-                        URI.create("http://127.0.0.1:" + port + "/gateway/admin-common.js"))
-                .GET().build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        assertEquals(200, common.statusCode());
-        assertTrue(common.body().contains("isSecureContext"), "复制应判断是否安全上下文");
-        assertTrue(common.body().contains("execCommand('copy')"), "复制应保留 execCommand 兜底");
-        assertTrue(common.body().contains("copy: copyText"), "复制工具应通过 GatewayUI.copy 暴露");
-
-        for (String asset : new String[]{"admin-endpoints.js", "admin-requests.js"}) {
-            HttpResponse<String> script = client.send(HttpRequest.newBuilder(
-                            URI.create("http://127.0.0.1:" + port + "/gateway/" + asset))
-                    .GET().build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            assertEquals(200, script.statusCode());
-            assertTrue(script.body().contains("ui.copy("), asset + " 应使用统一复制工具");
-            assertFalse(script.body().contains("navigator.clipboard.writeText"),
-                    asset + " 不应直接调用 navigator.clipboard");
-        }
-    }
-
-    @Test
     void adminApiRequiresToken() throws Exception {
         HttpResponse<String> unauthorized = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(401, unauthorized.statusCode());
@@ -113,12 +53,15 @@ class AdminConsoleIntegrationTest {
     }
 
     @Test
-    void unauthenticatedPageShowsLogin() throws Exception {
-        HttpResponse<String> response = exchange("GET", "/__gateway/ui", Map.of(), null);
-        assertEquals(200, response.statusCode());
-        assertTrue(response.body().contains("管理令牌"));
-        assertTrue(response.body().contains("type=\"password\""));
-        assertFalse(response.body().contains("接口数"));
+    void unauthenticatedServesSpaShellButNotApi() throws Exception {
+        // 入口页在过滤器白名单里，由前端自己弹令牌；数据接口仍然 401
+        HttpResponse<String> shell = exchange("GET", "/__gateway/ui/", Map.of(), null);
+        assertEquals(200, shell.statusCode());
+        assertTrue(shell.body().contains("id=\"app\""));
+        assertFalse(shell.body().contains("GW_ADMIN_SESSION"), "入口页不应下发会话");
+
+        HttpResponse<String> api = exchange("GET", "/__gateway/requests", Map.of(), null);
+        assertEquals(401, api.statusCode());
     }
 
     @Test
@@ -130,9 +73,9 @@ class AdminConsoleIntegrationTest {
         assertTrue(setCookie.contains("GW_ADMIN_SESSION="));
 
         String cookie = setCookie.split(";", 2)[0];
-        HttpResponse<String> page = exchange("GET", "/__gateway/ui", Map.of("Cookie", cookie), null);
+        HttpResponse<String> page = exchange("GET", "/__gateway/ui/", Map.of("Cookie", cookie), null);
         assertEquals(200, page.statusCode());
-        assertTrue(page.body().contains("接口数"));
+        assertTrue(page.body().contains("id=\"app\""));
 
         HttpResponse<String> endpoints = exchange("GET", "/__gateway/endpoints",
                 Map.of("Cookie", cookie), null);

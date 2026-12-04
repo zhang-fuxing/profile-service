@@ -161,7 +161,7 @@ public class CsvRenderer implements BodyRenderer {
 - 返回结构保持 `Map<String,Object>` + 明确字段名，避免直接返回内部模型（防止后续字段变更破坏调用方）。
 - 管理台页面默认由 `admin-ui/`（Vue 3 + Vite + TS）单页应用提供：新增管理接口时同步更新 `admin-ui/src/api.ts` 的类型与对应 `views/*.vue`，样式集中在 `admin-ui/src/styles/admin.css`，页面本身不放敏感数据，令牌只存 `sessionStorage` 并走 `X-Admin-Token` 请求头。
 - 单页应用用 hash 路由，后端 `AdminPageController` 只负责发 index.html 与旧地址 302；`admin-path` 可配，前端不写死前缀，也不要在后端加 history fallback。
-- 旧 Thymeleaf 页面（`templates/gateway/pages/*.html` + `static/gateway/admin-*.js`）在 `gateway.admin-ui=legacy` 下仍可用，仅作过渡期回退，不再新增功能。
+- 旧的 Thymeleaf 管理台页面与 `static/gateway/admin-*.js` 已移除，不要再恢复；Thymeleaf 只保留给目录共享页（`templates/gateway/directory*.html`）。
 
 ### 7.5 替换配置来源（Nacos/DB）
 

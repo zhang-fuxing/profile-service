@@ -25,12 +25,6 @@ public class GatewayProperties {
     private String adminToken = "";
 
     /**
-     * 管理台前端实现：{@code spa} 使用 {@code admin-ui/} 构建出的单页应用（默认），
-     * {@code legacy} 回退到内置 Thymeleaf 页面。
-     */
-    private String adminUi = "spa";
-
-    /**
      * 接口描述文件位置，支持 Spring Resource 通配符：
      * {@code classpath:gateway/endpoints/*.yml}、{@code file:./config/*.yml}。
      */
@@ -90,19 +84,6 @@ public class GatewayProperties {
 
     public void setAdminToken(String adminToken) {
         this.adminToken = adminToken;
-    }
-
-    public String getAdminUi() {
-        return adminUi;
-    }
-
-    public void setAdminUi(String adminUi) {
-        this.adminUi = adminUi;
-    }
-
-    /** 是否由单页应用接管管理台页面（{@code admin-ui} 非 {@code legacy}）。 */
-    public boolean spaAdminUi() {
-        return !"legacy".equalsIgnoreCase(adminUi);
     }
 
     public List<String> getEndpointFiles() {
