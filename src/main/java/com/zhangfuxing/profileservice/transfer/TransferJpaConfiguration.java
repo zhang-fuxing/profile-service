@@ -34,7 +34,7 @@ import java.util.Map;
 public class TransferJpaConfiguration {
 
     /** 元数据实体所在包，与仓储接口的扫描范围分开声明，避免误扫网关的模型类 */
-    private static final String ENTITY_PACKAGE = "com.kingshine.filetransfer.entity";
+    private static final String ENTITY_PACKAGE = "com.zhangfuxing.profileservice.filetransfer.entity";
 
     /**
      * 元数据库连接池。

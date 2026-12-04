@@ -1,7 +1,7 @@
 package com.zhangfuxing.profileservice.transfer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.kingshine.filetransfer.config.FileStorageProperties;
+import com.zhangfuxing.profileservice.filetransfer.config.FileStorageProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -18,18 +18,21 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * transfer 的 Controller、Service、Filter、JPA 仓储都不会进入容器，也不会创建元数据库。
  * 主应用保持「纯配置驱动端点服务」的原有行为。</p>
  *
- * <p>{@code true} 时把 {@code com.kingshine.filetransfer} 整包纳入扫描，并显式接管 JPA
+ * <p>{@code true} 时把 {@code com.zhangfuxing.profileservice.filetransfer} 整包纳入扫描，并显式接管 JPA
  * （见 {@link TransferJpaConfiguration}）与 Web 前缀（见 {@link TransferWebConfiguration}）。</p>
  *
- * <p>为什么保留原包名：这部分代码来自独立的 file-transfer 工程，保留包名后上游更新可以整包
- * 覆盖，冲突面最小；包名本身也清楚标示了「这是内嵌模块，不是网关自己的代码」。</p>
+ * <p>包名怎么分的：{@code filetransfer} 是迁进来的传输引擎（原独立工程整包，内部结构未改），
+ * {@code transfer} 是本项目的装配层（开关、数据源、JPA、Web 前缀），{@code bridge} 是目录端点的桥。
+ * 三者拆开是为了让「哪些代码是引擎、哪些是适配」一眼可分：改引擎逻辑去 {@code filetransfer}，
+ * 改开关/装配/桥返回本包。迁入时曾保留上游包名 {@code com.kingshine.filetransfer} 以便同步上游，
+ * 上游不再维护后统一到本工程包下。</p>
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "modules.transfer", name = "enabled", havingValue = "true")
-@ComponentScan(basePackages = "com.kingshine.filetransfer")
+@ComponentScan(basePackages = "com.zhangfuxing.profileservice.filetransfer")
 @EnableConfigurationProperties(FileStorageProperties.class)
 @EnableJpaRepositories(
-        basePackages = "com.kingshine.filetransfer.repository",
+        basePackages = "com.zhangfuxing.profileservice.filetransfer.repository",
         entityManagerFactoryRef = "transferEntityManagerFactory",
         transactionManagerRef = "transferTransactionManager")
 @EnableScheduling

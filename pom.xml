@@ -132,6 +132,14 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!--
+                        启动类用 @SpringBootConfiguration 而不是 @SpringBootApplication（见类注释，需要排除引擎包），
+                        插件认不出「唯一的启动类」时会退化为扫描所有 main 方法，SecretTool 也在候选里就冲突。
+                        显式指定，顺带让打包结果不依赖注解形态。
+                    -->
+                    <mainClass>com.zhangfuxing.profileservice.ProfileServiceApplication</mainClass>
+                </configuration>
             </plugin>
         </plugins>
     </build>

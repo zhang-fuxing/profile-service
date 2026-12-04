@@ -1,7 +1,7 @@
 package com.zhangfuxing.profileservice.transfer;
 
-import com.kingshine.filetransfer.web.AuthFilter;
-import com.kingshine.filetransfer.web.RequestPaths;
+import com.zhangfuxing.profileservice.filetransfer.web.AuthFilter;
+import com.zhangfuxing.profileservice.filetransfer.web.RequestPaths;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -48,7 +48,7 @@ public class TransferWebConfiguration implements WebMvcConfigurer {
     /** 只给 transfer 的控制器加前缀，网关的映射不受影响 */
     @Override
     public void configurePathMatch(PathMatchConfigurer configurer) {
-        configurer.addPathPrefix(prefix, type -> type.getPackageName().startsWith("com.kingshine.filetransfer.web"));
+        configurer.addPathPrefix(prefix, type -> type.getPackageName().startsWith("com.zhangfuxing.profileservice.filetransfer.web"));
     }
 
     /**

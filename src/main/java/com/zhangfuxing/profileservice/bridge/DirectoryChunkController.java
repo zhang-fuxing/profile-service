@@ -1,9 +1,9 @@
 package com.zhangfuxing.profileservice.bridge;
 
-import com.kingshine.filetransfer.dto.ChunkResult;
-import com.kingshine.filetransfer.dto.HugeInitResult;
-import com.kingshine.filetransfer.dto.UploadedFile;
-import com.kingshine.filetransfer.storage.StorageRegistry;
+import com.zhangfuxing.profileservice.filetransfer.dto.ChunkResult;
+import com.zhangfuxing.profileservice.filetransfer.dto.HugeInitResult;
+import com.zhangfuxing.profileservice.filetransfer.dto.UploadedFile;
+import com.zhangfuxing.profileservice.filetransfer.storage.StorageRegistry;
 import com.zhangfuxing.profileservice.gateway.core.GatewayRegistry;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;

@@ -1,14 +1,14 @@
 package com.zhangfuxing.profileservice.bridge;
 
-import com.kingshine.filetransfer.common.BizException;
-import com.kingshine.filetransfer.dto.ChunkResult;
-import com.kingshine.filetransfer.dto.HugeInitResult;
-import com.kingshine.filetransfer.dto.UploadedFile;
-import com.kingshine.filetransfer.enums.OverwritePolicy;
-import com.kingshine.filetransfer.repository.FileRecordRepository;
-import com.kingshine.filetransfer.storage.FileLinkService;
-import com.kingshine.filetransfer.storage.HugeFileStorage;
-import com.kingshine.filetransfer.storage.StorageRegistry;
+import com.zhangfuxing.profileservice.filetransfer.common.BizException;
+import com.zhangfuxing.profileservice.filetransfer.dto.ChunkResult;
+import com.zhangfuxing.profileservice.filetransfer.dto.HugeInitResult;
+import com.zhangfuxing.profileservice.filetransfer.dto.UploadedFile;
+import com.zhangfuxing.profileservice.filetransfer.enums.OverwritePolicy;
+import com.zhangfuxing.profileservice.filetransfer.repository.FileRecordRepository;
+import com.zhangfuxing.profileservice.filetransfer.storage.FileLinkService;
+import com.zhangfuxing.profileservice.filetransfer.storage.HugeFileStorage;
+import com.zhangfuxing.profileservice.filetransfer.storage.StorageRegistry;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.support.GatewayException;
 import org.springframework.beans.factory.annotation.Value;
@@ -121,10 +121,10 @@ public class TransferDirectoryBridge {
         if (relPaths == null || relPaths.isEmpty()) {
             return Map.of();
         }
-        List<com.kingshine.filetransfer.entity.FileRecord> found =
+        List<com.zhangfuxing.profileservice.filetransfer.entity.FileRecord> found =
                 records.findByRootIdAndStatusAndRelPathIn(rootId, STATUS_ACTIVE, relPaths);
         Map<String, String> result = new HashMap<>(found.size());
-        for (com.kingshine.filetransfer.entity.FileRecord record : found) {
+        for (com.zhangfuxing.profileservice.filetransfer.entity.FileRecord record : found) {
             result.put(record.getRelPath(), record.getFileId());
         }
         return result;
