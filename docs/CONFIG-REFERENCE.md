@@ -107,6 +107,10 @@ npm run typecheck        # vue-tsc --noEmit
 
 路由用 hash（`#/endpoints`、`#/requests`、`#/config`），因此刷新任意页面都不会 404，也不需要后端配置 history fallback；`admin-path` 改名后旧地址会自动 302 到对应 hash 路由。
 
+接口前缀不靠猜：`AdminPageController` 返回 index.html 时会把 `contextPath + admin-path` 注入成 `window.__GATEWAY_ADMIN__.apiBase`，所以 `admin-path` 改成 `/admin`、或服务挂在 `server.servlet.context-path` 下都能直接工作。前端仍保留三级兜底（localStorage 手填 → 从 `/ui` 推断 → `/__gateway`），独立部署时可用右上角「连接设置」直接改后端地址并重试。
+
+页面拿不到接口时（404、打到静态站点返回 HTML）会显示「连不上管理接口」而不是令牌输入框——令牌错误只可能是 401，其它情况一律先查地址。
+
 ## 2. 接口文件
 
 ```yaml

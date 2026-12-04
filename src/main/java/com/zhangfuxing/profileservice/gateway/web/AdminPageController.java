@@ -16,6 +16,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
 /**
  * 管理台页面路由。
  *
@@ -44,18 +48,32 @@ public class AdminPageController {
         return seeOther("/ui/", request, response);
     }
 
-    /** 单页应用入口；末尾斜杠必须保留，否则页面里的相对资源路径会解析到上一级。 */
+    /**
+     * 单页应用入口。
+     *
+     * <p>末尾斜杠必须保留，否则页面里的相对资源路径会解析到上一级；
+     * 同时把真实管理端点前缀注入到 index.html，前端据此拼接口地址，
+     * 这样 {@code admin-path} 改成任意值（含空串、带 context-path）都不会请求错地址。</p>
+     */
     @GetMapping({"/ui/", "/ui/index.html"})
-    public ResponseEntity<Resource> index() {
+    public ResponseEntity<String> index(HttpServletRequest request) {
         Resource resource = new ClassPathResource(SPA_INDEX);
-        if (!resource.exists()) {
+        String html;
+        try (InputStream input = resource.getInputStream()) {
+            html = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException ex) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "管理台前端产物缺失，请执行：cd admin-ui && npm install && npm run build:jar");
+                    "管理台前端产物缺失，请执行：cd admin-ui && npm install && npm run build:jar", ex);
         }
+        String apiBase = request.getContextPath() + properties.getAdminPath();
+        String script = "<script>window.__GATEWAY_ADMIN__={apiBase:\"" + apiBase + "\"};</script>";
+        String injected = html.contains("</head>")
+                ? html.replaceFirst("</head>", script + "</head>")
+                : script + html;
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
-                .contentType(MediaType.TEXT_HTML)
-                .body(resource);
+                .contentType(new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8))
+                .body(injected);
     }
 
     @GetMapping({"/ui/endpoints", "/ui/endpoints/"})

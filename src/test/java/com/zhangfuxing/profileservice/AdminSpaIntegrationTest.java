@@ -52,6 +52,9 @@ class AdminSpaIntegrationTest {
         assertFalse(index.body().contains("admin-endpoints.js"), "不应再引用旧页面脚本");
         assertTrue(index.headers().firstValue("Cache-Control").orElse("").contains("no-cache"),
                 "入口页不能缓存，避免升级后仍加载旧 hash 资源");
+        assertTrue(index.body().contains("__GATEWAY_ADMIN__"),
+                "入口页应注入接口前缀，admin-path 改名或挂在 context-path 下时前端才拼得对");
+        assertTrue(index.body().contains("/__gateway"), "默认前缀应写进注入脚本");
     }
 
     @Test

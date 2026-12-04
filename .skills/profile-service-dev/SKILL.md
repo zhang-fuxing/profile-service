@@ -146,7 +146,9 @@ endpoints:
 ## 管理台约定
 
 - 前端是独立工程 `admin-ui/`（Vue 3 + Vite + TS），源码在 `admin-ui/src`：`views/*.vue` 三页、`api.ts`（apiBase 运行时解析 + `X-Admin-Token`）、`lib/yaml-editor.ts`（TS 版编辑器）、`styles/admin.css`。后端只发 index.html。
-- 路由用 hash：`#/endpoints`、`#/requests`、`#/config`；`AdminPageController` 把 `/ui`、`/ui/endpoints|requests|config` 302 到对应地址，`/ui/` 返回 `classpath:/static/gateway/spa/index.html`。**不要加 history fallback**，也别把 `base` 从 `./` 改成绝对路径（`admin-path` 可配）。
+- 路由用 hash：`#/endpoints`、`#/requests`、`#/config`；`AdminPageController` 把 `/ui`、`/ui/endpoints|requests|config` 302 到对应地址，`/ui/` 读 index.html 并把 `contextPath + admin-path` 注入成 `window.__GATEWAY_ADMIN__.apiBase` 再返回。**注入不能删**：`admin-path` 改名、挂 context-path、admin-path 为空时全靠它，否则前端会把 `/_gateway/session` 拼错成 `/session` 一直 404。
+- 前端 API base 三级兜底：入口页注入 → localStorage 手填（右上角「连接设置」）→ 从 `/ui` 前缀推断 → `/__gateway`。`/session` 请求失败时显示「连不上管理接口」卡片而不是令牌框；令牌错只可能是 401，别把 404 也导向令牌输入。
+- **不要加 history fallback**，也别把 Vite `base` 从 `./` 改成绝对路径；`wrap="off"` 等编辑器约束见下。
 - 资源映射在 `web/GatewayAdminUiConfig`：`{admin-path}/ui/assets/**` → `classpath:/static/gateway/spa/assets/`。改产物目录要同步这里。
 - 旧的 Thymeleaf 管理台页面与 `static/gateway/admin-*.js` 已删除，不要恢复；Thymeleaf 只服务目录共享页（`templates/gateway/directory*.html`）。
 - 构建：`npm run build:jar` 内嵌、`npm run build:standalone` 独立部署、`npm run typecheck`。`mvn package` 用仓库里已提交的 spa 产物（不依赖 node），`mvn -Pwith-ui package` 才现场重建。

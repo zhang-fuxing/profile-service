@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import AppHeader from './components/AppHeader.vue';
+import ConnectionGate from './components/ConnectionGate.vue';
 import TokenGate from './components/TokenGate.vue';
 import ToastHost from './components/ToastHost.vue';
-import { api, setToken } from './api';
+import { api, getToken, setToken, type ApiFailure } from './api';
 import { banner, clearBanner, toast } from './store';
 
 interface Health {
@@ -14,32 +15,52 @@ interface Health {
   loadedAt: string;
 }
 
-const ready = ref(false);
-const needToken = ref(false);
+interface Session {
+  required: boolean;
+  authenticated: boolean;
+}
+
+/**
+ * loading：探测中；ok：可进入；token：明确要求令牌；unreachable：接口地址不通。
+ *
+ * 注意不要把「请求失败」也当成「需要令牌」：404 往往是 API 前缀不对，
+ * 显示令牌输入框只会让人一直输令牌也进不去。
+ */
+type Phase = 'loading' | 'ok' | 'token' | 'unreachable';
+
+const phase = ref<Phase>('loading');
+const connectionError = ref<ApiFailure | null>(null);
+const settingsOpen = ref(false);
 const health = ref<Health | null>(null);
 
 async function refreshHealth(): Promise<void> {
   try {
-    health.value = await api<Health>('/health');
+    const data = await api<Health>('/health');
+    health.value = data && typeof data === 'object' ? data : null;
   } catch {
     health.value = null;
   }
 }
 
-onMounted(async () => {
+async function start(): Promise<void> {
+  phase.value = 'loading';
+  settingsOpen.value = false;
   try {
     // /session 在管理认证过滤器里是放行的，用它判断「要不要登录」，避免先打一堆 401
-    const session = await api<{ required: boolean; authenticated: boolean }>('/session');
-    needToken.value = session.required && !session.authenticated && !sessionStorage.getItem('gateway.adminToken');
-  } catch {
-    needToken.value = true;
+    const session = await api<Session>('/session');
+    connectionError.value = null;
+    phase.value = session?.required && !session.authenticated && !getToken() ? 'token' : 'ok';
+  } catch (error) {
+    connectionError.value = error as ApiFailure;
+    phase.value = 'unreachable';
   }
-  ready.value = true;
   await refreshHealth();
-});
+}
+
+onMounted(start);
 
 function onAuthenticated(): void {
-  needToken.value = false;
+  phase.value = 'ok';
   clearBanner();
   toast('令牌已保存');
   void refreshHealth();
@@ -53,14 +74,15 @@ async function logout(): Promise<void> {
   }
   setToken('');
   health.value = null;
-  needToken.value = true;
+  phase.value = 'token';
 }
 </script>
 
 <template>
   <AppHeader
     :health="health"
-    @request-token="needToken = true"
+    @request-token="phase = 'token'"
+    @settings="settingsOpen = true"
     @refresh="refreshHealth"
     @logout="logout"
   />
@@ -69,8 +91,13 @@ async function logout(): Promise<void> {
       <button type="button" class="banner-close" title="关闭" @click="clearBanner">×</button>
       {{ banner.text }}
     </div>
-    <TokenGate v-if="needToken" @authenticated="onAuthenticated" />
-    <router-view v-else-if="ready" />
+    <ConnectionGate
+      v-if="phase === 'unreachable' || settingsOpen"
+      :error="connectionError"
+      @retry="start"
+    />
+    <TokenGate v-else-if="phase === 'token'" @authenticated="onAuthenticated" />
+    <router-view v-else-if="phase === 'ok'" />
   </main>
   <ToastHost />
 </template>

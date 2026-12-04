@@ -5,7 +5,7 @@
  */
 defineProps<{ health: { endpointCount: number; routeCount: number; uptimeSeconds: number } | null }>();
 
-const emit = defineEmits<{ 'request-token': []; refresh: []; logout: [] }>();
+const emit = defineEmits<{ 'request-token': []; settings: []; refresh: []; logout: [] }>();
 </script>
 
 <template>
@@ -22,6 +22,7 @@ const emit = defineEmits<{ 'request-token': []; refresh: []; logout: [] }>();
       <span v-else>DOWN</span>
     </span>
     <span class="spacer"></span>
+    <button class="ghost" type="button" title="后端地址不对时在这里改" @click="emit('settings')">连接设置</button>
     <button class="ghost" type="button" @click="emit('request-token')">填写令牌</button>
     <button class="ghost" type="button" @click="emit('logout')">退出登录</button>
   </header>

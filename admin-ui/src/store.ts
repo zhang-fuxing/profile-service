@@ -24,15 +24,24 @@ export function showError(error: unknown): void {
   }
   const failure = error as ApiFailure;
   const data = (failure.data || {}) as any;
-  let text = `请求失败（HTTP ${failure.status ?? '?'}）`;
+  let text = failure.message && !/^HTTP \d+$/.test(failure.message)
+    ? failure.message
+    : `请求失败（HTTP ${failure.status ?? '?'}）`;
   if (data.code) {
     text += ` · ${data.code}`;
   }
   if (data.message) {
     text += `\n${data.message}`;
   }
+  // 地址排错最重要：把真正请求的 URL 露出来，避免「以为令牌错了」其实打错了前缀
+  if (failure.url) {
+    text += `\n请求地址：${failure.url}`;
+  }
   if (failure.status === 401) {
     text += '\n登录已失效：请在右上角重新填写管理令牌（X-Admin-Token）。';
+  }
+  if (failure.status === 404) {
+    text += '\n若前缀不对，可在「连接设置」里改后端地址（如 http://host:port/__gateway）。';
   }
   banner.value = { kind: 'error', text };
 }
