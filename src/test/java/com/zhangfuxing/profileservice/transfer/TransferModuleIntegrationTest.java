@@ -261,6 +261,14 @@ class TransferModuleIntegrationTest {
         assertEquals(content, download.body());
     }
 
+    /** 控制台默认关闭：产物虽然在 jar 里，但页面与静态资源都必须是 404 */
+    @Test
+    void consolePageIsClosedByDefault() throws Exception {
+        HttpResponse<String> page = send(HttpRequest.newBuilder(uri("/transfer/index.html")).GET());
+        assertEquals(404, page.statusCode());
+        assertTrue(page.body().contains("40410"), "关闭时应返回控制台自己的错误码");
+    }
+
     private URI uri(String path) {
         return URI.create("http://127.0.0.1:" + port + path);
     }

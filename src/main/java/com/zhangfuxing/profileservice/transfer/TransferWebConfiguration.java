@@ -9,8 +9,12 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.http.CacheControl;
 import org.springframework.web.servlet.config.annotation.PathMatchConfigurer;
+import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+import java.time.Duration;
 
 /**
  * 文件传输模块的 Web 装配：给它一个独立的 URL 前缀，并把鉴权过滤器限制在这个前缀下。
@@ -45,6 +49,28 @@ public class TransferWebConfiguration implements WebMvcConfigurer {
     @Override
     public void configurePathMatch(PathMatchConfigurer configurer) {
         configurer.addPathPrefix(prefix, type -> type.getPackageName().startsWith("com.kingshine.filetransfer.web"));
+    }
+
+    /**
+     * 控制台的静态资源映射。
+     *
+     * <p>构建产物放在 {@code classpath:/console/}，不放在 {@code static/} 下：Boot 会把
+     * {@code static/} 无条件暴露成静态资源，那样 {@code file.storage.console.enabled=false}
+     * 只是拦了页面，文件本身还能从别的 URL 下到。</p>
+     *
+     * <p>只映射 {@code index.html} 与 {@code assets/**}：不能整体映射 {@code prefix + "/**"}，
+     * 否则会和 {@code /transfer/api/**} 以及网关可能配置的 {@code /transfer/**} 端点抢路径。</p>
+     */
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // pattern 必须用通配（/*.html），不能用 /transfer/index.html：
+        // 精确模式会把整个路径吃掉，剩余部分是空串，解析到的是目录而不是文件。
+        registry.addResourceHandler(prefix + "/*.html", prefix + "/favicon.*")
+                .addResourceLocations("classpath:/console/")
+                .setCacheControl(CacheControl.noCache());
+        registry.addResourceHandler(prefix + "/assets/**")
+                .addResourceLocations("classpath:/console/assets/")
+                .setCacheControl(CacheControl.maxAge(Duration.ofDays(30)).cachePublic());
     }
 
     /**

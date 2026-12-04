@@ -28,3 +28,8 @@ data/
 admin-ui/node_modules/
 admin-ui/dist/
 admin-ui/.vite/
+
+# 传输模块控制台（Vue3 + Vite）：同上，构建产物 src/main/resources/console/ 要提交
+transfer-console/node_modules/
+transfer-console/dist/
+transfer-console/.vite/

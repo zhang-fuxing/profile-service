@@ -1,0 +1,26 @@
+{
+  "name": "profile-service-transfer-console",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "文件传输模块的控制台（Vue 3 + Vite + TypeScript + ant-design-vue），产物打进 profile-service 的 jar，挂在 /transfer/ 下",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@kingshine/file-transfer-sdk": "file:vendor/file-transfer-sdk.tgz",
+    "ant-design-vue": "^4.2.6",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3",
+    "unplugin-vue-components": "^32.1.0",
+    "vite": "^5.4.11",
+    "vue-tsc": "^2.2.0"
+  }
+}
