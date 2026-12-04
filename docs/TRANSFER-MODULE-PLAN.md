@@ -42,16 +42,19 @@
 ```
 com.zhangfuxing.profileservice
 ├── gateway/            配置驱动端点（现有，不动）
-├── filetransfer/       ← 从 D:\workspace\kingshine\file-transfer 迁入（保留 com.kingshine.filetransfer 包名亦可）
-├── bridge/             目录端点 ↔ transfer 的桥接（新增）
+├── filetransfer/       ← 从独立工程 file-transfer 整包迁入（引擎本体，内部结构未改）
+├── transfer/           传输模块装配层（开关、数据源、JPA、Web 前缀）
+├── bridge/             目录端点 ↔ filetransfer 的桥接
 └── ProfileServiceApplication
 ```
 
-迁入时保留原包名 `com.kingshine.filetransfer`，作为「内嵌模块」看待：
+包名分工：
 
-- 上游（file-transfer 仓库）后续更新可以直接整包覆盖，冲突面小；
-- 与 `com.zhangfuxing.profileservice.gateway` 的命名空间天然分离，一眼看得出哪部分是外来的；
-- 将来若要拆成独立 jar / 独立进程，只需移动目录 + 改 `@ComponentScan`，不用改包名。
+- `filetransfer` 是引擎：上传、下载、配额、限速、审计、元数据。改传输逻辑只动这里。
+- `transfer` 是装配：`TransferModuleConfiguration`（总开关 + 扫描）、`TransferJpaConfiguration`、`TransferWebConfiguration`、`TransferPaths`。改开关、数据源、路由前缀只动这里。
+- `bridge` 是适配：目录端点要用的 fileId 查询、签名直链、分片代理。
+
+迁入时曾保留上游包名 `com.kingshine.filetransfer`（理由：上游若继续维护可整包覆盖）。上游不再维护后已统一到 `com.zhangfuxing.profileservice.filetransfer`，`filetransfer` 这一段保留，用来区分「引擎」与「装配」——`transfer` 这个名字已被装配层占用，两者混用会让「改哪个包」变得含糊。
 
 不拆 Maven 多模块的理由：产出仍是一份 fat jar、一条启动命令；多模块只会让 IDE 与脚本变复杂，运行期隔离并不因为拆模块而自动获得（依赖仍在同一 classpath）。真正的隔离靠第 4 节的装配边界。
 
@@ -65,7 +68,7 @@ com.zhangfuxing.profileservice
 
 装配规则：
 
-- `filetransfer` 整体用 `@ConditionalOnProperty(prefix = "modules.transfer", name = "enabled", havingValue = "true")` 包一层 `@Configuration`，里面 `@ComponentScan("com.kingshine.filetransfer")` + `@EnableJpaRepositories` + `@EntityScan`。
+- `filetransfer` 整体用 `@ConditionalOnProperty(prefix = "modules.transfer", name = "enabled", havingValue = "true")` 包一层 `@Configuration`，里面 `@ComponentScan("com.zhangfuxing.profileservice.filetransfer")` + `@EnableJpaRepositories` + `@EntityScan`。扫描必须写精确到 `filetransfer`，不能放宽到 `com.zhangfuxing.profileservice`——那会把 gateway 的 bean 一并纳进这个开关。
 - 关闭时这些类**不进入容器**：不建连接池、不建表、不注册 Filter、不占端口。
 - `bridge` 用 `@ConditionalOnProperty(prefix = "modules.transfer", name = "enabled")` + `@ConditionalOnBean(StorageRegistry.class)`，避免 transfer 关闭时桥接类找不到依赖。
 
@@ -75,10 +78,10 @@ JPA 是最大的装配风险：主应用没有 JPA，一旦引入 `spring-boot-s
 @Configuration
 @ConditionalOnProperty(prefix = "modules.transfer", name = "enabled", havingValue = "true")
 @EnableJpaRepositories(
-        basePackages = "com.kingshine.filetransfer.repository",
+        basePackages = "com.zhangfuxing.profileservice.filetransfer.repository",
         entityManagerFactoryRef = "transferEntityManagerFactory",
         transactionManagerRef = "transferTransactionManager")
-@EntityScan("com.kingshine.filetransfer.entity")
+@EntityScan("com.zhangfuxing.profileservice.filetransfer.entity")
 public class TransferJpaConfiguration {
 
     @Bean
@@ -338,6 +341,8 @@ P1 是分水岭：它只加装配、不改业务代码，风险最低。P2 之�
 | `@RestControllerAdvice` 全局生效 | 错误响应格式互相污染 | transfer 的 advice 加 `basePackages`；网关的 advice 加 `@Order` 并限定包 |
 | `spring.servlet.multipart.enabled` 冲突 | 目录 multipart 上传失效 | 保持开启；transfer 的 raw PUT 不走 multipart，实测确认 `application/octet-stream` 不被解析 |
 | 静态资源冲突（`/index.html`、`/assets/**`） | 管理台或控制台 404 | 控制台产物放 `classpath:/console/`，只在 `TransferWebConfiguration` 里映射 `prefix + "/*.html"`、`prefix + "/favicon.*"`、`prefix + "/assets/**"`；不要放 `static/`（否则关掉开关也能访问） |
+| 包名统一后引擎被主扫描吃掉 | 关闭态启动失败（缺 `ObjectMapper`），或路由在但认证过滤器没挂 | 启动类改用 `@SpringBootConfiguration` + `@EnableAutoConfiguration` + 显式 `@ComponentScan` 并用 `REGEX` 排除 `...filetransfer.*`；`@ConfigurationPropertiesScan` 只扫 `...gateway` |
+| `mvn package` 不带 clean | 关闭态页面仍能打开、jar 里有旧包 class | `target/classes` 不自动清理，历史产物会一起打包；发布一律 `mvn clean package` |
 | 几百 GB 预分配与磁盘 | 磁盘打满、元数据库挂 | `disk.reject-ratio` + `quota` + 同分区 temp；不要跨盘 rename |
 | 存量文件无元数据 | 无法走 transfer 下载 | 列表 fileId 为空时回落网关流（7.3） |
 | Windows 长路径 / 大小写 | 路径校验误判 | 冲突校验统一 `toRealPath()`；保留 transfer 现有 `PathGuard` |

@@ -75,7 +75,7 @@ Pop-Location
 | 录制/回放/断言 | `RequestRecorder`、`RequestArchive`、`admin/RequestReplayService`、`admin/ResponseAssertionEvaluator` |
 | 传输装配 | `transfer/TransferModuleConfiguration`、`TransferJpaConfiguration`、`TransferWebConfiguration`、`TransferPaths`；配置 `src/main/resources/transfer.yml` |
 | 传输桥（目录端点） | `bridge/TransferDirectoryBridge`（列表 fileId + 签名直链）、`bridge/DirectoryChunkController`（`/__gateway/directory-chunks`）、`render/DirectoryRenderer` 的 `applyTransferLinks`/`redirectToTransfer` |
-| 传输控制台 | 源码 `transfer-console/`（产物 `src/main/resources/console/`）；`kingshine/filetransfer/web/ConsoleGuardInterceptor`、`config/WebMvcConfig`；入口 `GatewayAdminController.health` 的 `transferConsoleUrl` |
+| 传输控制台 | 源码 `transfer-console/`（产物 `src/main/resources/console/`）；`filetransfer/web/ConsoleGuardInterceptor`、`filetransfer/config/WebMvcConfig`；入口 `GatewayAdminController.health` 的 `transferConsoleUrl` |
 
 ## 请求生命周期（改执行逻辑时按这个顺序想）
 
@@ -191,11 +191,12 @@ endpoints:
 
 ## 传输模块（内嵌）
 
-单仓库、单 Maven 模块、单进程。文件传输服务以「内嵌模块」存在：代码保留原包名 `com.kingshine.filetransfer`，装配层在 `com.zhangfuxing.profileservice.transfer`，对外挂在 `transfer.web.prefix`（默认 `/transfer`）。
+单仓库、单 Maven 模块、单进程。文件传输服务以「内嵌模块」存在，包按职责分三段：引擎 `com.zhangfuxing.profileservice.filetransfer`（原独立工程整包迁入）、装配 `com.zhangfuxing.profileservice.transfer`（开关/数据源/JPA/前缀）、桥 `com.zhangfuxing.profileservice.bridge`（目录端点）。对外挂在 `transfer.web.prefix`（默认 `/transfer`）。
 
 - **三个开关**：`modules.transfer.enabled`（总闸：数据源/JPA/`/**` 路由/鉴权过滤器）、`file.storage.console.enabled`（控制台页面）、`directory.transfer.root-id` 之类按端点开（目录端点各自配 `transfer`）。默认全关，关闭时启动行为与只有网关时完全一致。
 - **两套配置**：网关走 `endpoints/*.yml` + `application.yml`；传输模块走 `src/main/resources/transfer.yml` 的 `file.storage.*` + `transfer.datasource` / `transfer.jpa`，**独立元数据库**，不碰网关数据源。`spring.autoconfigure.exclude` 里的 `DataSourceAutoConfiguration`/`HibernateJpaAutoConfiguration` 不能删，否则 Boot 会按 `spring.datasource` 再建一套。
-- **装配**：`TransferModuleConfiguration`、`TransferJpaConfiguration`（`@EnableJpaRepositories` + 显式 EMF）、`TransferWebConfiguration`（`FilterRegistrationBean` 限定 `/transfer/*` + 静态映射）、`TransferDataSourceProperties`、`TransferPaths`。这几个类必须带 `@ConditionalOnProperty(modules.transfer.enabled)`——主应用会扫到 `com.kingshine.*`，漏了注解就是关着也装配。
+- **装配**：`TransferModuleConfiguration`、`TransferJpaConfiguration`（`@EnableJpaRepositories` + 显式 EMF）、`TransferWebConfiguration`（`FilterRegistrationBean` 限定 `/transfer/*` + 静态映射）、`TransferDataSourceProperties`、`TransferPaths`。这几个类必须带 `@ConditionalOnProperty(modules.transfer.enabled)`——主应用从 `com.zhangfuxing.profileservice` 起扫，漏了注解就是关着也装配。
+- **`@ComponentScan` 只写 `...filetransfer`，不要放宽到 `...profileservice`**：否则 gateway 的 bean 会跟着传输模块的开关一起进/出容器。
 - **不要用 `@ConditionalOnBean` 判断仓储**：`@EnableJpaRepositories` 注册晚于条件求值，判断永远不成立，会静默丢桥接。
 - 元数据库建库前要 `TransferPaths.ensureDatabaseDirectory`：Boot 4 不再读 `spring.factories` 的 `EnvironmentPostProcessor`，池子会先于建目录执行。
 
@@ -222,6 +223,14 @@ endpoints:
 - 测试库用 **H2 内存库**（`jdbc:h2:mem:transfer_it_<uuid>;DB_CLOSE_DELAY=-1` + `H2Dialect`）：SQLite 单写者，测试 JVM 内多连接会锁；生产 SQLite 靠 `PRAGMA busy_timeout=5000` 兜。
 - 测试目录 `target/transfer-it`、`target/transfer-console-it` 已 gitignore；清理放 `@DynamicPropertySource`（上下文创建前），放 `@BeforeEach` 会和上下文启动顺序打架。
 - 测试端点 `src/test/resources/gateway/transfer-endpoints.yml`，`path: /transfer-docs/**`，`transfer.root-id: docs`。
+
+### 主扫描与引擎包的边界（改启动类前必读）
+
+- 启动类**故意不用 `@SpringBootApplication`**，用的是等价三件套：`@SpringBootConfiguration` + `@EnableAutoConfiguration` + 显式 `@ComponentScan(basePackages = "com.zhangfuxing.profileservice", excludeFilters = ...)`。原因是引擎包现在落在扫描根下，而 `@SpringBootApplication` 没有「排除子包」的开关。
+- 排除的 filter 有三条：`TypeExcludeFilter`、`AutoConfigurationExcludeFilter`（`@SpringBootApplication` 自带的那两个）、以及 `REGEX` 排除 `com\.zhangfuxing\.profileservice\.filetransfer\..*`。删掉第三条的后果很直接：关闭态拿不到 `ObjectMapper` 直接起不来；就算补上 Bean，Controller 会注册、`AuthFilter` 因 `FilterRegistrationBean` 没挂而缺失，等于 `/transfer/api/**` 裸奔。
+- `@ConfigurationPropertiesScan` 只扫 `...gateway`：`FileStorageProperties` 由 `TransferModuleConfiguration`、两个 `transfer.*` 由 `TransferJpaConfiguration` 各自 `@EnableConfigurationProperties` 显式启用，这样关掉开关时不会顺带绑定 `file.storage.*`。
+- `pom.xml` 必须显式配 `spring-boot-maven-plugin` 的 `mainClass`：启动类不再是 `@SpringBootApplication` 后，插件认不出唯一启动类，会退化成「扫所有 main」，撞上 `SecretTool` 直接报 `Unable to find a single main class`。
+- **发布用 `mvn clean package`，不要裸 `package`**：`target/classes` 不会被自动清理，历史产物（比如旧的 `static/transfer/index.html`、`com/kingshine/**` 的 class）会被原样打进 jar，表现为「关闭态页面还能打开」这类查不出代码原因的怪现象。
 
 ### 从 Boot 3.3.5 迁移踩到的
 

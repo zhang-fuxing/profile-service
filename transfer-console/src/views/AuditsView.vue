@@ -13,7 +13,7 @@ import { copyText } from '@/lib/clipboard';
 const PAGE_SIZE = 20;
 
 /**
- * 动作清单，与 {@code com.kingshine.filetransfer.enums.AuditAction} 一一对应。
+ * 动作清单，与 {@code com.zhangfuxing.profileservice.filetransfer.enums.AuditAction} 一一对应。
  *
  * <p>服务端没有「列出枚举」的接口，所以这里抄一份；
  * 加枚举值时要同步改这里，否则新动作只能在「全部动作」里看到。</p>

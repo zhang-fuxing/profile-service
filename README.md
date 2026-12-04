@@ -38,7 +38,7 @@
 | 配置增强 | 配置文件在线校验/保存、自动历史备份与回滚、OpenAPI/Postman/HAR 一键转 endpoints YAML |
 | 回放与断言 | 请求记录一键重放；端点可配状态码、Content-Type、body 包含/不包含、耗时上限断言 |
 | 启动即校验 | 路由冲突、正则非法、占位符拼错、文件缺失等在启动期暴露，fail-fast |
-| 文件传输模块（可选） | 同一进程内嵌 `com.kingshine.filetransfer`：安全目录、分片上传/秒传/断点续传、限速、配额、Range 下载；默认关闭，`modules.transfer.enabled=true` 开启，挂在 `/transfer/**` |
+| 文件传输模块（可选） | 同一进程内嵌 `com.zhangfuxing.profileservice.filetransfer`：安全目录、分片上传/秒传/断点续传、限速、配额、Range 下载；默认关闭，`modules.transfer.enabled=true` 开启，挂在 `/transfer/**` |
 | 目录端点复用大文件能力 | 目录配置 `transfer.root-id` 后：列表里的下载换成 transfer 签名直链（302），上传走网关代理分片（`/__gateway/directory-chunks`），未登记 fileId 的存量文件仍走本地流 |
 
 ## 快速开始

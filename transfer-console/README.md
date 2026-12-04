@@ -38,6 +38,8 @@ import { FileTransferClient } from '@kingshine/file-transfer-sdk';
 
 注意装进 `node_modules` 的是一份解包副本，不是软链。**升级 SDK 时**要自己 `npm pack` 出新的 tgz 覆盖 `vendor/` 里的同名文件，再 `npm install` —— 原来那套 `scripts/sdk.mjs` 快照校验脚本随源码剥离已删除，工程只依赖这一个 tgz。
 
+`@kingshine` 这个 npm scope **不在包名统一的范围里**：它是 tgz 里已经定好的包标识（`name` 字段 + lock 里的引用），改它要重新 pack、改 `package.json`/`package-lock.json` 和所有 import，收益只是名字好看。Java 包名已统一到 `com.zhangfuxing.profileservice.filetransfer`，两者互不影响。
+
 ## 打进 jar
 
 `npm run build` 内部是 `vue-tsc --noEmit && vite build`，`outDir` 在 `vite.config.ts` 里固定为 `../src/main/resources/console`。
