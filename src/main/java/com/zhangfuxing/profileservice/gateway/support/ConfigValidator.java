@@ -135,17 +135,21 @@ public class ConfigValidator {
             checkMediaType(id + ": produces", mediaType, errors);
         }
 
-        // 路由冲突检测：{id} 与 {profileId} 视为同一路径
-        String normalizedPath = PATH_VARIABLE.matcher(path).replaceAll("{}");
-        Set<String> existingMethods = pathMethods.computeIfAbsent(normalizedPath, key -> new LinkedHashSet<>());
-        Set<String> incoming = methods.isEmpty() ? Set.of("*") : methods;
-        String conflictOwner = pathOwner.get(normalizedPath);
-        if (conflictOwner != null && (existingMethods.contains("*") || incoming.contains("*")
-                || !Collections.disjoint(existingMethods, incoming))) {
-            errors.add(id + ": 与方法冲突，与接口 " + conflictOwner + " 命中了同一路径 " + normalizedPath);
+        // 路由冲突检测：只有 enabled 的接口才注册路由，所以 disabled 的接口不参与本项判定，
+        // 允许它与启用接口复用同一 path+method（常见于灰度切换、停用旧版本保留配置）。
+        // {id} 与 {profileId} 视为同一路径。
+        if (endpoint.isEnabled()) {
+            String normalizedPath = PATH_VARIABLE.matcher(path).replaceAll("{}");
+            Set<String> existingMethods = pathMethods.computeIfAbsent(normalizedPath, key -> new LinkedHashSet<>());
+            Set<String> incoming = methods.isEmpty() ? Set.of("*") : methods;
+            String conflictOwner = pathOwner.get(normalizedPath);
+            if (conflictOwner != null && (existingMethods.contains("*") || incoming.contains("*")
+                    || !Collections.disjoint(existingMethods, incoming))) {
+                errors.add(id + ": 与方法冲突，与接口 " + conflictOwner + " 命中了同一路径 " + normalizedPath);
+            }
+            pathOwner.putIfAbsent(normalizedPath, id);
+            existingMethods.addAll(incoming);
         }
-        pathOwner.putIfAbsent(normalizedPath, id);
-        existingMethods.addAll(incoming);
 
         if (endpoint.getDelayMs() < 0) {
             errors.add(id + ": delay-ms 不能为负数");

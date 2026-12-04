@@ -10,7 +10,7 @@ description: "维护和扩展 profile-service（Spring Boot 配置化 HTTP mock/
 ## 必须遵守的规则
 
 1. **先读再改**：改配置字段前读 `EndpointDefinition`、`EndpointConfigLoader`、`ConfigValidator`；改响应先读 `BodyRenderer`/`ResponseRendererRegistry`；改管理台先读 `AdminPageController` 与对应模板/JS。
-2. **配置即契约**：新增 YAML 字段必须同步 model、loader（kebab-case）、validator、示例配置、文档、测试。启动期 `fail-fast`，错误配置直接让应用起不来。
+2. **配置即契约**：新增 YAML 字段必须同步 model、loader（kebab-case）、validator、示例配置、文档、测试。启动期 `fail-fast`，错误配置直接让应用起不来。路由冲突只比较 `enabled: true` 的接口（disabled 不注册路由，可与启用接口同 path+method 共存），但 id 唯一、字段/参数/正则校验对全部接口一视同仁。
 3. **动态目录路由只能用 `/**`**：`AntPathMatcher` 不支持 `{*path}` 这类捕获模式，运行时会抛 `Capturing patterns (*path) are not supported`。剩余路径由渲染器按通配符所在路径段截取。
 4. **保存配置走整体校验**：`EndpointConfigFileService.save` 用「当前快照去掉目标文件 + 新内容」校验，写盘后 `registry.reload()`，失败回滚。不要绕过它直接写 YAML。
 5. **安全边界不能省**：目录共享只允许文件系统路径，必须 `normalize`/`toRealPath` 防 `..`、绝对路径和目录外软链接；端点 `access` 在参数解析前执行；管理台令牌不进 URL。

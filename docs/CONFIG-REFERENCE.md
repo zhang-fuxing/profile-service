@@ -90,7 +90,7 @@ endpoints:
 | `id` | string | 必填 | 全局唯一，用于日志、管理端、OpenAPI `operationId` |
 | `path` | string | 必填 | 以 `/` 开头，支持 `{var}`、`*`、`**` |
 | `methods` | list | `[]` | HTTP 方法；空表示不限方法 |
-| `enabled` | bool | `true` | 关掉后不注册路由，但仍参与配置校验 |
+| `enabled` | bool | `true` | 关掉后不注册路由；仍做字段/参数/正则等配置校验，但**不参与路由冲突判定**（可与启用接口复用 path+method） |
 | `description` | string | — | 接口说明，写入 OpenAPI |
 | `tags` | list | `[]` | OpenAPI 分组 |
 | `consumes` | list | `[]` | 可接受的请求 Content-Type；仅在请求有 body 时校验 |
@@ -597,7 +597,7 @@ response:
 
 - id/path 必填、path 以 `/` 开头、不占用管理前缀
 - 方法名合法；媒体类型可解析；`type` 合法
-- 同一路径 + 方法重叠视为冲突（`{id}` 与 `{profileId}` 归一化后比较）
+- 启用中的接口之间：同一路径 + 方法重叠视为冲突（`{id}` 与 `{profileId}` 归一化后比较；`enabled: false` 的接口不参与，所以可用它保留旧版本配置）
 - `PATH` 参数必须出现在 path 模板中；参数重复声明
 - 正则、日期格式可编译；`min-length ≤ max-length`、`min ≤ max`
 - 响应体与类型匹配：`json`/`xml` 需有 `json`/`xml`/`body`，`file` 需 `file.path`，`directory` 需 `directory.path` 且 path 以 `/**` 结尾，`redirect` 需 `location`
@@ -654,3 +654,4 @@ response:
 9. **SpEL 是脚本能力**：标准求值上下文可调用方法、引用类型。只在内部临时测试环境使用，配置来源必须可信；表达式里也不要写 `}`。
 10. **SOAP**：`Accept: text/xml` 打到 `produces` 只有 `application/json` 的端点会 406；入参用 `in: XML`（信封层级自动下钻），不要用 `in: JSON`；要返回信封时 `type: xml` 的元素名不接受 `soap:` 前缀，得用 `type: text` 手写。完整写法见 2.3.2。
 11. **缩进报错看不懂**：SnakeYAML 报的是英文 `mapping values are not allowed here`，真正的错误往往在上一行。管理台会把问题翻译成「第 N 行第 M 列 + 中文猜测 + 原文片段」，并支持点击跳转（见 4.1）；先看行号，再检查该行和它上面一行的缩进差是否正好是 2 的倍数。
+12. **同一 path 想留两份配置**：切版本时把旧端点改成 `enabled: false` 即可与新的共存，校验不会报冲突（它本来就不注册路由）；但 `id` 仍然全局唯一，别复制出重复 id。运行时接口 `POST /endpoints/{id}/enabled` 改的是内存开关，不会让 `enabled: false` 的端点真正注册路由，要生效得改配置文件并重载。

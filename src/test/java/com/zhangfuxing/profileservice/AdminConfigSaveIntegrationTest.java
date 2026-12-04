@@ -157,6 +157,76 @@ class AdminConfigSaveIntegrationTest {
         assertTrue(result.get("errors").get(0).asText().startsWith("第 "), response.body());
     }
 
+    /** enabled: false 的端点不注册路由，因此不应与启用端点争用同一 path + 方法。 */
+    @Test
+    void disabledEndpointDoesNotConflictButIsStillValidated() throws Exception {
+        String bothEnabled = """
+                endpoints:
+                  - id: conflict-a
+                    path: /conflict/demo
+                    methods: [GET]
+                    response:
+                      type: json
+                      json:
+                        version: a
+                  - id: conflict-b
+                    path: /conflict/demo
+                    methods: [GET]
+                    response:
+                      type: json
+                      json:
+                        version: b
+                """;
+        JsonNode invalid = validateContent(bothEnabled);
+        assertFalse(invalid.get("valid").asBoolean(), invalid.toString());
+        assertTrue(invalid.toString().contains("冲突"), invalid.toString());
+
+        String oneDisabled = """
+                endpoints:
+                  - id: conflict-a
+                    path: /conflict/demo
+                    methods: [GET]
+                    response:
+                      type: json
+                      json:
+                        version: a
+                  - id: conflict-b
+                    path: /conflict/demo
+                    methods: [GET]
+                    enabled: false
+                    response:
+                      type: json
+                      json:
+                        version: b
+                """;
+        JsonNode valid = validateContent(oneDisabled);
+        assertTrue(valid.get("valid").asBoolean(), valid.toString());
+        assertEquals(2, valid.get("endpointCount").asInt());
+
+        // 免于冲突判定不等于免于字段校验：停用的端点写错 path 仍然要报
+        String disabledButBroken = """
+                endpoints:
+                  - id: broken-off
+                    path: conflict/demo
+                    methods: [GET]
+                    enabled: false
+                    response:
+                      type: json
+                      json:
+                        ok: true
+                """;
+        JsonNode broken = validateContent(disabledButBroken);
+        assertFalse(broken.get("valid").asBoolean(), broken.toString());
+        assertTrue(broken.toString().contains("path 必须以 / 开头"), broken.toString());
+    }
+
+    private JsonNode validateContent(String content) throws Exception {
+        HttpResponse<String> response = exchange("POST", "/__gateway/config-files/editable.yml/validate",
+                Map.of("X-Admin-Token", "test-admin-token", "Content-Type", "text/plain;charset=UTF-8"), content);
+        assertEquals(200, response.statusCode(), response.body());
+        return objectMapper.readTree(response.body());
+    }
+
     @Test
     void listsHistoryAndRollsBackPreviousVersion() throws Exception {
         HttpResponse<String> save = exchange("PUT", "/__gateway/config-files/history.yml",
