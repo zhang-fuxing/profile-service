@@ -10,7 +10,7 @@
 cd transfer-console
 npm install      # SDK 从 vendor/file-transfer-sdk.tgz 解包安装
 
-# 开发：/api 被代理到 http://127.0.0.1:8080/transfer/api
+# 开发：/api 被代理到 http://127.0.0.1:3000/transfer/api
 npm run dev
 # 换后端：VITE_API_TARGET=http://127.0.0.1:8081 npm run dev -- --port 5174
 

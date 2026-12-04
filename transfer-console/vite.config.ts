@@ -7,10 +7,13 @@ import { fileURLToPath, URL } from 'node:url';
 /**
  * 前后端分离：浏览器只同源访问 Vite dev server，/api 由这里代理到后端。
  *
- * <p>不用「前端直连 http://host:8080」那条路：后端没有开 CORS，
+ * <p>不用「前端直连后端」那条路：后端没有开 CORS，
  * 直连会被浏览器拦掉；走代理同源，Cookie 票据也能自然带上。</p>
+ *
+ * <p>默认指向主应用（application.yml 里 server.port=3000），
+ * 换端口或指向另一台机器用 VITE_API_TARGET 覆盖。</p>
  */
-const target = process.env.VITE_API_TARGET || 'http://127.0.0.1:8081';
+const target = process.env.VITE_API_TARGET || 'http://127.0.0.1:3000';
 
 /**
  * dev server 与 preview 共用的代理。
@@ -26,7 +29,7 @@ const apiProxy: Record<string, ProxyOptions> = {
         // 这里补上前缀再转给后端，行为与生产保持一致。
         rewrite: (path) => `/transfer${path}`,
         // 后端的同源校验比的是 Origin 的 host 与请求的 Host（AuthFilter#isCrossSite）。
-        // 代理只改 Host 不改 Origin 的话，后端会看到 Origin: localhost:5173 + Host: 127.0.0.1:8081，
+        // 代理只改 Host 不改 Origin 的话，后端会看到 Origin: localhost:5173 + Host: 127.0.0.1:3000，
         // 直接判成跨站（40303）。生产环境用 Nginx 反代时同样要 proxy_set_header Origin。
         configure: (proxy) => {
             proxy.on('proxyReq', (proxyReq, req) => {
@@ -40,8 +43,8 @@ const apiProxy: Record<string, ProxyOptions> = {
 
 export default defineConfig({
     /**
-     * 产物挂在 /transfer/ 下（jar 内为 static/transfer/）。
-     * 用相对路径，这样同一个包既能被 /transfer/ 提供，也能被反向代理挂到任意子路径。
+     * 产物挂在 /transfer/ 下（jar 内为 classpath:/console/）。
+     * 用相对路径，这样改前缀（transfer.web.prefix）或加 context-path 都不会 404。
      */
     base: './',
     plugins: [
