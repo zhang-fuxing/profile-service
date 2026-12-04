@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api, apiText } from '../api';
 import { showError, toast } from '../store';
 import { attach, type IndentIssue, type YamlEditorInstance } from '../lib/yaml-editor';
@@ -32,91 +32,6 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const gutterRef = ref<HTMLElement | null>(null);
 const statusRef = ref<HTMLElement | null>(null);
 let editor: YamlEditorInstance | null = null;
-
-const templateKey = ref('json');
-
-/** 常用片段：字段名与 example.yml 一致，首行带 2 空格，插在 endpoints 列表里可直接用。 */
-const TEMPLATES: Record<string, string> = {
-  json: [
-    '  - id: demo-json',
-    '    path: /api/v1/demo',
-    '    methods: [GET]',
-    '    produces: [application/json]',
-    '    description: 示例接口',
-    '    tags: [demo]',
-    '    request:',
-    '      params:',
-    '        - name: id',
-    '          in: QUERY',
-    '          required: true',
-    '          type: STRING',
-    '    response:',
-    '      status: 200',
-    '      type: json',
-    '      json:',
-    '        code: 0',
-    '        message: ok',
-    '        id: "${query.id}"'
-  ].join('\n'),
-  soap: [
-    '  - id: demo-soap',
-    '    path: /api/v1/demo/InterfaceBus.asmx',
-    '    methods: [POST]',
-    '    description: SOAP 信封入参，按元素名取值后返回 JSON',
-    '    tags: [soap]',
-    '    consumes: [text/xml, application/soap+xml]',
-    '    produces: [application/json, text/xml]',
-    '    request:',
-    '      body-required: true',
-    '      params:',
-    '        - name: InterfaceCode',
-    '          in: XML',
-    '          required: true',
-    '          status: 401',
-    '          message: 缺失目标接口代码',
-    '        - name: AccessAccount',
-    '          in: XML',
-    '    response:',
-    '      status: 200',
-    '      type: json',
-    '      json:',
-    '        Status: 1',
-    "        Error: ''",
-    '        Data:',
-    '          function: "${params.InterfaceCode}"'
-  ].join('\n'),
-  proxy: [
-    '  - id: demo-proxy',
-    '    path: /api/v1/demo/proxy/**',
-    '    methods: [GET, POST]',
-    '    description: 透传到上游，base-url 可由请求头指定',
-    '    tags: [proxy]',
-    '    response:',
-    '      type: proxy',
-    '      proxy:',
-    '        base-url: "${header.X-Upstream}"',
-    '        timeout-ms: 3000',
-    '        forward-headers: [X-Request-Id]'
-  ].join('\n'),
-  directory: [
-    '  - id: demo-files',
-    '    path: /api/v1/demo-files/**',
-    '    methods: [GET, POST]',
-    '    description: 目录共享，支持列表、下载、上传与新建目录',
-    '    tags: [share]',
-    '    response:',
-    '      type: directory',
-    '      directory:',
-    '        path: ./shared',
-    '        listing: true',
-    '        download: true',
-    '        upload: true',
-    '        mkdir: true',
-    '        max-upload-bytes: 10485760'
-  ].join('\n')
-};
-
-const selectedFile = computed(() => files.value.find((item) => item.name === name.value) || null);
 
 function showResult(kind: 'ok' | 'err', lines: string[], issues: ValidationIssue[] = []): void {
   result.value = { kind, lines: lines.filter(Boolean), issues };
@@ -313,21 +228,6 @@ async function rollback(): Promise<void> {
   }
 }
 
-/** 在光标处插入片段；用 setRangeText 保留撤销栈。 */
-function insertTemplate(): void {
-  const textarea = textareaRef.value;
-  const snippet = TEMPLATES[templateKey.value];
-  if (!textarea || !snippet) return;
-  const position = textarea.selectionStart;
-  const lineStart = textarea.value.lastIndexOf('\n', position - 1) + 1;
-  const atLineStart = textarea.value.slice(lineStart, position).trim() === '';
-  const insert = `${atLineStart ? '' : '\n'}${snippet}\n`;
-  textarea.setRangeText(insert, position, textarea.selectionEnd, 'end');
-  editor?.refresh();
-  textarea.focus();
-  toast('已插入片段，请改掉 id 与 path 后再校验保存');
-}
-
 function fixTabs(): void {
   const changed = editor?.convertIndentTabs() || 0;
   toast(changed ? `已把 ${changed} 行的 Tab 缩进换成 2 个空格` : '没有发现缩进里的 Tab');
@@ -424,13 +324,6 @@ onBeforeUnmount(() => {
 
   <div class="editor-tools">
     <span class="hint">Tab / Shift+Tab 整块缩进 2 空格 · Enter 自动跟随缩进 · Ctrl+S 保存</span>
-    <select v-model="templateKey" title="插入常用配置片段">
-      <option value="json">JSON 端点</option>
-      <option value="soap">SOAP 信封入参</option>
-      <option value="proxy">代理透传</option>
-      <option value="directory">目录共享</option>
-    </select>
-    <button type="button" @click="insertTemplate">插入片段</button>
     <button type="button" title="把行首缩进里的 Tab 换成 2 个空格" @click="fixTabs">Tab 转空格</button>
   </div>
   <div class="yaml-shell">
@@ -504,3 +397,30 @@ onBeforeUnmount(() => {
     <textarea v-if="importPreview" class="config-editor history-editor" readonly :value="importPreview"></textarea>
   </section>
 </template>
+
+<style scoped>
+  /*
+   * 编辑器高度跟随视口，而不是固定 520px：
+   * 固定高度在 1080p 下会空出一大截、在 768 下又要滚页面，于是出现「页面一条滚动条 + 编辑器一条滚动条」。
+   * 这里让编辑器吃掉首屏剩余空间，滚动只发生在文本域内部。
+   *
+   * 高度必须由 .yaml-shell 定量：行号栏是普通 flex item，height:auto 时会被上千行行号撑开
+   * （页面能到上万像素高，滚动条随手一拉就到底），只写 overflow:hidden 裁不住 auto 高度。
+   */
+  .yaml-shell {
+    height: clamp(360px, calc(100vh - 320px), 900px);
+    overscroll-behavior: contain;
+  }
+  .yaml-shell .yaml-gutter {
+    height: 100%;
+    min-height: 0;
+  }
+  .yaml-shell .yaml-input.config-editor {
+    height: 100%;
+    min-height: 0;
+    /* 去掉右下角拖拽手柄：拖动改变高度会让行号栏与文本域的滚动基准错位 */
+    resize: none;
+    /* 滚到边界时不要把滚动继续传给页面，避免「滑到底整页跳一段」 */
+    overscroll-behavior: contain;
+  }
+</style>

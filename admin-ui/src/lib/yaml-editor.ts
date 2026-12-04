@@ -512,6 +512,19 @@ export function attach(textarea: HTMLTextAreaElement, options: YamlEditorOptions
     }
   }
 
+  /**
+   * 行号栏是装饰层，滚轮落在它上面时浏览器只会滚整个页面。
+   * 这里把滚轮转给文本域，鼠标停在行号上也能正常滚动正文。
+   */
+  function onGutterWheel(event: WheelEvent): void {
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? lineHeight() : 1;
+    textarea.scrollTop += event.deltaY * unit;
+    if (event.deltaX) {
+      textarea.scrollLeft += event.deltaX;
+    }
+  }
+
   let observer: ResizeObserver | null = null;
 
   textarea.addEventListener('keydown', onKeyDown);
@@ -522,6 +535,7 @@ export function attach(textarea: HTMLTextAreaElement, options: YamlEditorOptions
   cursorEvents.forEach((name) => textarea.addEventListener(name, highlightActive));
   status?.addEventListener('click', onStatusClick);
   gutter?.addEventListener('click', onGutterClick);
+  gutter?.addEventListener('wheel', onGutterWheel, { passive: false });
   window.addEventListener('resize', onResize);
   if (typeof window.ResizeObserver === 'function') {
     observer = new window.ResizeObserver(onResize);
@@ -536,6 +550,7 @@ export function attach(textarea: HTMLTextAreaElement, options: YamlEditorOptions
     cursorEvents.forEach((name) => textarea.removeEventListener(name, highlightActive));
     status?.removeEventListener('click', onStatusClick);
     gutter?.removeEventListener('click', onGutterClick);
+    gutter?.removeEventListener('wheel', onGutterWheel);
     window.removeEventListener('resize', onResize);
     observer?.disconnect();
     observer = null;
