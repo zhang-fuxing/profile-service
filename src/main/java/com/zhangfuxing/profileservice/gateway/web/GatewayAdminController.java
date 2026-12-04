@@ -18,6 +18,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -53,6 +54,18 @@ import java.util.Map;
 public class GatewayAdminController {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayAdminController.class);
+
+    /** 传输模块总开关：关闭时管理台不显示控制台入口 */
+    @Value("${modules.transfer.enabled:false}")
+    private boolean transferEnabled;
+
+    /** 传输模块自带控制台的开关 */
+    @Value("${file.storage.console.enabled:false}")
+    private boolean transferConsoleEnabled;
+
+    /** 传输模块挂载前缀，控制台入口要跟着它走 */
+    @Value("${transfer.web.prefix:/transfer}")
+    private String transferPrefix;
 
     private final AdminAuthService authService;
 
@@ -270,7 +283,7 @@ public class GatewayAdminController {
     }
 
     @GetMapping("/health")
-    public Map<String, Object> health() {
+    public Map<String, Object> health(HttpServletRequest request) {
         GatewayRegistry.Snapshot snapshot = registry.snapshot();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "UP");
@@ -278,6 +291,14 @@ public class GatewayAdminController {
         result.put("routeCount", snapshot.routes().size());
         result.put("uptimeSeconds", Duration.between(registry.startedAt(), Instant.now()).toSeconds());
         result.put("loadedAt", snapshot.loadedAt() == null ? "" : snapshot.loadedAt().toString());
+        // 传输模块控制台开着时才给地址：管理台据此决定是否显示入口，避免点进去 404
+        if (transferEnabled && transferConsoleEnabled) {
+            String prefix = transferPrefix.startsWith("/") ? transferPrefix : "/" + transferPrefix;
+            while (prefix.endsWith("/")) {
+                prefix = prefix.substring(0, prefix.length() - 1);
+            }
+            result.put("transferConsoleUrl", request.getContextPath() + prefix + "/index.html");
+        }
         return result;
     }
 

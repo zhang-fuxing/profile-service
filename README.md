@@ -42,7 +42,6 @@
 | 目录端点复用大文件能力 | 目录配置 `transfer.root-id` 后：列表里的下载换成 transfer 签名直链（302），上传走网关代理分片（`/__gateway/directory-chunks`），未登记 fileId 的存量文件仍走本地流 |
 
 ## 快速开始
-
 ```bash
 mvn spring-boot:run
 # 或
@@ -126,7 +125,14 @@ java -jar target/profile-service-1.0.0-SNAPSHOT.jar --modules.transfer.enabled=t
 
 - `GET /transfer/api/v1/storage/roots`（带 `X-API-Key`）可独立使用传输模块 API；
 - 目录页下载链接自动指向 transfer 签名直链，直接访问文件路径会 302 过去，支持 Range/断点；
-- 目录页上传自动切片，刷新后重选同一个文件可续传；没配 `transfer` 的目录端点行为不变。
+- 目录页上传自动切片，刷新后重选同一个文件可续传；没配 `transfer` 的目录端点行为不变；
+- 带上 `--file.storage.console.enabled=true` 时，`/transfer/` 提供文件传输控制台（文件浏览、上传队列、会话、回收站、审计、API Key），管理台顶部会出现「文件传输」入口；关闭时页面与 `assets` 一律 404。
+
+控制台是独立前端工程 `transfer-console/`（Vue3 + Vite + ant-design-vue），产物构建到 `src/main/resources/console/`，随 jar 发布：
+
+```bash
+cd transfer-console && npm install && npm run build
+```
 
 配置字段、开关矩阵与实现取舍见 `docs/TRANSFER-MODULE-PLAN.md`。
 

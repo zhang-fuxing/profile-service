@@ -3,7 +3,15 @@
  * 顶部导航：三个页面 + 健康状态。
  * 健康信息由 App 统一拉取后透传，避免每页各打一次 /health。
  */
-defineProps<{ health: { endpointCount: number; routeCount: number; uptimeSeconds: number } | null }>();
+defineProps<{
+  health: {
+    endpointCount: number;
+    routeCount: number;
+    uptimeSeconds: number;
+    /** 传输模块控制台地址；模块或控制台关闭时为空，用来决定是否显示入口 */
+    transferConsoleUrl?: string;
+  } | null;
+}>();
 
 const emit = defineEmits<{ 'request-token': []; settings: []; refresh: []; logout: [] }>();
 </script>
@@ -15,6 +23,8 @@ const emit = defineEmits<{ 'request-token': []; settings: []; refresh: []; logou
       <router-link to="/endpoints" active-class="active">接口概览</router-link>
       <router-link to="/requests" active-class="active">请求记录</router-link>
       <router-link to="/config" active-class="active">配置文件</router-link>
+      <a v-if="health && health.transferConsoleUrl" :href="health.transferConsoleUrl" target="_blank"
+         rel="noopener">文件传输 ↗</a>
     </nav>
     <span class="pill" :class="{ down: !health }" @click="emit('refresh')">
       <span class="dot"></span>

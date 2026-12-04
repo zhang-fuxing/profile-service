@@ -18,7 +18,7 @@
 | 限速 / 配额 / 审计 | 无 | 有（IP / Key / 组合） | 沿用 transfer |
 | 元数据库 | 无 | JPA（SQLite/H2/MySQL/PG/金仓） | 独立库，不碰网关数据源 |
 | 磁盘水位 / 孤儿清理 | 无 | 有 | 沿用 |
-| 控制台页面 | Vue 管理台 | 独立 web 控制台 | 先关掉，只暴露 API |
+| 控制台页面 | Vue 管理台 | 独立 web 控制台 | 同源挂载到 `/transfer/`，开关控制 |
 
 关键差异不是「有没有上传」，而是**传输状态是否需要持久化**：几百 GB 的上传必须能中断、续传、校验、限速，这些都需要会话表和分片记录，网关现有实现是无状态的单请求流。
 
@@ -324,7 +324,7 @@ transfer 落盘（预分配 + 随机写 + 原子 rename），目录页刷新后�
 | P1（已完成，`1043990`） | 迁入代码、包结构、三开关、`transfer.yml`、JPA 显式装配 | 关闭时启动与原来完全一致；开启后 99 个测试全绿 |
 | P2（已完成） | transfer 原样跑通：API、建表、上传下载冒烟 | 分片上传 + Range + 鉴权 + 前缀隔离实测通过（1GB 压测未单独做） |
 | P3（已完成，`afe5119`、`54a20f4`） | 目录桥：`transfer` 配置段、校验、列表 fileId、签名直链下载、网关代理分片上传 | 112 个测试全绿；上传 23B 多分片 → 目录直链 → 302 下载内容一致 |
-| P4（待做） | 控制台（可选）、配额/限速联调、监控指标、文档 | 压测 + 运维手册 |
+| P4（部分完成） | 控制台同源挂载（已完成）；配额/限速联调、监控指标、运维手册 | 1GB 压测 + 断点续传实测 |
 
 P1 是分水岭：它只加装配、不改业务代码，风险最低。P2 之后再动目录页面。
 
@@ -337,7 +337,7 @@ P1 是分水岭：它只加装配、不改业务代码，风险最低。P2 之�
 | transfer 的 `AuthFilter` 全局拦截 | 网关端点被 401 | `FilterRegistrationBean` 限定 `urlPatterns("/transfer/*")`；不要用 `@Component` 直接注册 |
 | `@RestControllerAdvice` 全局生效 | 错误响应格式互相污染 | transfer 的 advice 加 `basePackages`；网关的 advice 加 `@Order` 并限定包 |
 | `spring.servlet.multipart.enabled` 冲突 | 目录 multipart 上传失效 | 保持开启；transfer 的 raw PUT 不走 multipart，实测确认 `application/octet-stream` 不被解析 |
-| 静态资源冲突（`/index.html`、`/assets/**`） | 管理台或控制台 404 | P2 关闭 transfer 控制台（`console.enabled=false`）；P4 若要合并，统一挂 `/transfer/**` |
+| 静态资源冲突（`/index.html`、`/assets/**`） | 管理台或控制台 404 | 控制台产物放 `classpath:/console/`，只在 `TransferWebConfiguration` 里映射 `prefix + "/*.html"`、`prefix + "/favicon.*"`、`prefix + "/assets/**"`；不要放 `static/`（否则关掉开关也能访问） |
 | 几百 GB 预分配与磁盘 | 磁盘打满、元数据库挂 | `disk.reject-ratio` + `quota` + 同分区 temp；不要跨盘 rename |
 | 存量文件无元数据 | 无法走 transfer 下载 | 列表 fileId 为空时回落网关流（7.3） |
 | Windows 长路径 / 大小写 | 路径校验误判 | 冲突校验统一 `toRealPath()`；保留 transfer 现有 `PathGuard` |
@@ -347,4 +347,53 @@ P1 是分水岭：它只加装配、不改业务代码，风险最低。P2 之�
 - 不改 transfer 的分片协议与表结构（保持可与上游同步）；
 - 不做对象存储（S3/MinIO）后端，当前是本地盘；
 - 不做两套元数据的双写；网关不复制 transfer 的 `FileRecord`；
-- 不把 transfer 的控制台在 P1~P3 合并进 Vue 管理台。
+- 不把 transfer 的控制台重写进 Vue 管理台（技术栈不同：ant-design-vue vs 手写 CSS）。实际做法是**同源挂载 + 入口**：控制台独立构建后打进 jar 的 `classpath:/console/`，由 `/transfer/` 提供，管理台顶部只放一个外链入口，见第 11 节。
+
+## 11. 控制台怎么进来的
+
+结论：控制台**不重写、不拆服务、不占新端口**，把构建产物塞进同一个 jar，复用 `/transfer` 前缀对外提供，开关还是 `file.storage.console.enabled`。
+
+### 11.1 为什么不合成一个 SPA
+
+| 维度 | 传输控制台 | 网关管理台 |
+| --- | --- | --- |
+| 组件库 | ant-design-vue（表格、上传、树、Modal 一大堆） | 无，手写 CSS |
+| 状态 | 上传队列、轮询进度、SDK 封装 | 端点列表、请求记录、YAML 编辑 |
+| 鉴权 | API Key / `ft_session` 票据 | `admin-token` 请求头 |
+| 页面量 | 9 个视图 | 3 个视图 |
+
+合成一个工程意味着把 antd 全量引进入管理台、把两套鉴权揉在一起，收益只是「少一个入口」，代价是两块互不相干的代码长期耦合。所以保持两个前端工程，只在**部署形态**上合并。
+
+### 11.2 路径与产物
+
+- 源码：`transfer-console/`（原 `file-transfer/web`，已剥离 `scripts/sdk.mjs`，SDK 走本地 `vendor/file-transfer-sdk.tgz`）；
+- 产物：`npm run build` 输出到 `src/main/resources/console/`，随 jar 发布，**入 git**（与管理台 `static/gateway/spa` 同规则）；
+- 对外 URL：
+
+| URL | 内容 |
+| --- | --- |
+| `GET /transfer` | 302 到 `/transfer/index.html` |
+| `GET /transfer/index.html` | 控制台首页 |
+| `GET /transfer/assets/**` | JS/CSS，30 天强缓存 |
+| `GET /transfer/api/v1/**` | 传输模块 API（仍要 Key/票据） |
+
+前缀由 `transfer.web.prefix` 决定，改了前缀上面全部跟着变。
+
+### 11.3 三个必须踩准的点
+
+1. **产物不能放 `static/`**：Boot 会无条件把 `classpath:/static/` 暴露成 `/index.html`、`/assets/**`，那样 `console.enabled=false` 也照样能打开页面。放 `console/` 后只有 `TransferWebConfiguration` 显式映射的三类路径可达。
+2. **资源映射要用 `/*.html` 而不是 `/transfer/index.html`**：精确 pattern 匹配后剩余路径为空，解析成目录会 404。
+3. **守卫必须常驻**：`ConsoleGuardInterceptor` 不能只在 `console.enabled=true` 时注册，否则关闭开关后静态映射仍会命中；它自己判断开关，关掉就返回 `404 + 40410`。
+
+### 11.4 前端要改的两处
+
+- `vite.config.ts`：`base: './'`（产物按相对路径引资源），`build.outDir: '../src/main/resources/console'`，dev 代理把 `/api` 重写到 `/transfer/api`；
+- `src/lib/sdk.ts`：生产环境 `baseUrl = '/transfer'`（SDK 内部自己拼 `/api/v1/...`），开发环境留空走代理。
+
+### 11.5 管理台入口
+
+`GET /__gateway/health` 在传输模块与控制台都开启时多返回一个 `transferConsoleUrl`（`contextPath + prefix + "/index.html"`），管理台顶栏据此渲染「文件传输 ↗」外链。关闭时不返回该字段，入口自动消失——不需要前端再判断开关。
+
+### 11.6 验证
+
+`TransferConsoleIntegrationTest`（5 个用例）覆盖：`/transfer` 302、首页与 `assets` 可取、API 无 Key 仍 401、health 带入口地址、`/console/index.html` 不暴露；`TransferModuleIntegrationTest.consolePageIsClosedByDefault` 覆盖关闭态 404 + `40410`。全量 118 个测试通过。

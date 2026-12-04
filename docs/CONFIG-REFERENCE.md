@@ -825,7 +825,7 @@ FreeMarker 与占位符是两条互不干扰的路径：只有标了 `template: 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `modules.transfer.enabled` | `false` | 总开关：为 `false` 时数据源、JPA、`/transfer/**`、鉴权过滤器都不装配 |
-| `file.storage.console.enabled` | `false` | 传输模块自带管理台（`/transfer/console/**`）；与主应用同端口时务必关闭或改路径 |
+| `file.storage.console.enabled` | `false` | 传输模块控制台：为 `true` 时 `/transfer/` 提供页面（产物在 jar 的 `classpath:/console/`），关闭时页面与 `assets` 均 404；同源挂在 `/transfer` 前缀下，不需单独端口 |
 | `file.storage.safe-roots[]` | 必填 | 安全目录：`id`、`name`、`path`（**必须绝对路径**）、可选的扩展名/大小限制；不允许嵌套、`temp-dir` 不能落在里面 |
 | `file.storage.temp-dir` | `${FILE_ROOT}/tmp` | 分片临时目录，必须与安全目录同一分区（最终是原子 rename） |
 | `file.storage.auth.keys[]` | — | 机器调用凭据；`name`、`key`、`admin`、可选 IP 白名单。`reject-default-key: true` 时不允许内置默认值 |

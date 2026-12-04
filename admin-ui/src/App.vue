@@ -13,6 +13,8 @@ interface Health {
   routeCount: number;
   uptimeSeconds: number;
   loadedAt: string;
+  /** 传输模块控制台地址，仅模块与控制台都开启时后端才返回 */
+  transferConsoleUrl?: string;
 }
 
 interface Session {
