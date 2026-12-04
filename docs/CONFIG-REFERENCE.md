@@ -401,6 +401,9 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
 | `overwrite` | bool | `false` | 是否允许覆盖同名文件；`false` 时返回 409 |
 | `auth.username` / `auth.password` | string | — | 目录访问凭据；两项都配置才启用登录，只配一项是配置错误 |
 | `auth.session-ttl-minutes` | long | `120` | 登录会话有效期（分钟），Cookie 为 HttpOnly + SameSite=Strict，作用路径为该目录路由前缀 |
+| `transfer.root-id` | string | — | 复用传输模块的安全目录 id（须存在于 `file.storage.safe-roots`）；配置后下载走 transfer 签名直链、上传走网关代理分片 |
+| `transfer.mode` | string | `chunked` | 上传模式：`chunked`（分片）或 `proxy`；目前两者都落到网关代理分片 |
+| `transfer.chunk-size` | long | `8388608` | 浏览器分片大小（字节），`0` 表示取默认 8 MB |
 
 文件访问行为：
 
@@ -411,7 +414,7 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
 - 相对路径会与根目录拼接并规范化；`..` 越界、绝对路径、指向根目录外的软链接返回 403；路径不存在返回 404。
 - 支持断点续传式下载：响应带 `Accept-Ranges: bytes`，单段 `Range` 返回 206（三种写法都支持：`bytes=0-99`、`bytes=900-`、`bytes=-100`），不可满足返回 416 并带 `Content-Range: bytes */总长度`。
 - `ETag`/`Last-Modified` 支持 `If-None-Match`/`If-Modified-Since` 返回 304；`If-Range` 与当前 ETag/时间不匹配时退回整文件 200。
-- 多段 `Range`（如 `bytes=0-1,3-4`）按 416 处理，不生成 `multipart/byteranges`；`?download=zip` 是 chunked 流式打包，不支持 `Range`；上传是整文件流式写入，不支持分片续传（失败后重新上传整个文件）。
+- 多段 `Range`（如 `bytes=0-1,3-4`）按 416 处理，不生成 `multipart/byteranges`；`?download=zip` 是 chunked 流式打包，不支持 `Range`；未接入传输模块时上传是整文件流式写入，不支持分片续传。
 - 目录信息实时读取，不缓存；文件按流输出，不整体读入内存。
 
 写操作（需要 `methods` 包含 `POST`）：
@@ -441,6 +444,17 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
 - 加密不依赖 WebCrypto，所以内网 `http://192.168.x.x` 这类非安全上下文也能正常登录；整页只从本站加载脚本，CSP 为 `script-src 'self'`。
 
 > 该响应类型默认没有额外鉴权，等同于把配置指定的目录开放给能访问该端口的调用方；需要凭据时用 `directory.auth`，需要机器间调用时也可在端点级 `access` 上叠加令牌、Basic Auth 或 IP 白名单。生产环境仍应只绑定内网地址，并避免把含敏感信息的目录配置为共享根。
+
+接入传输模块后（配置了 `transfer.root-id` 且 `modules.transfer.enabled=true`）的额外行为：
+
+- 列表渲染时一次查出当前目录所有 `relPath → fileId`；有 `fileId` 的条目下载链接换成 transfer 的签名直链（`/transfer/api/v1/files/{id}/download?expires=..&signature=..`），支持 Range、断点与限速；直接访问文件路径返回 302 到该直链。
+- 没有 `fileId` 的文件（历史文件、直接拷进磁盘的文件）继续走网关本地流，行为与未接入时一致，不需要迁移元数据。
+- 上传由页面 JS 自动切片，走网关代理接口，浏览器不需要 transfer 的 API Key：
+  - `POST /__gateway/directory-chunks/init?endpoint=<id>&dir=<当前目录>&filename=<名>&size=<字节>` → `{uploadId, chunkSize, chunkCount, uploaded[], skipped, fileId}`
+  - `POST /__gateway/directory-chunks/chunk?endpoint=<id>&uploadId=..&index=<n>`，请求体就是分片字节
+  - `POST /__gateway/directory-chunks/complete?endpoint=<id>&uploadId=..` → `{fileId, fileName, size, downloadHref}`
+- `init` 会复用同路径、同大小的未完成会话并返回已落分片，刷新页面后重选同一个文件即可续传；同名文件按「自动追加序号」处理。
+- 权限完全由目录自己的会话（`directory.auth`）或公开可写策略决定；传输模块的 `X-API-Key` 不会下发给浏览器。
 
 ### 2.5 `scenario`
 
@@ -803,3 +817,28 @@ FreeMarker 与占位符是两条互不干扰的路径：只有标了 `template: 
 10. **SOAP**：`Accept: text/xml` 打到 `produces` 只有 `application/json` 的端点会 406；入参用 `in: XML`（信封层级自动下钻），不要用 `in: JSON`；要返回信封时 `type: xml` 的元素名不接受 `soap:` 前缀，得用 `type: text` 手写。完整写法见 2.3.2。
 11. **缩进报错看不懂**：SnakeYAML 报的是英文 `mapping values are not allowed here`，真正的错误往往在上一行。管理台会把问题翻译成「第 N 行第 M 列 + 中文猜测 + 原文片段」，并支持点击跳转（见 4.1）；先看行号，再检查该行和它上面一行的缩进差是否正好是 2 的倍数。
 12. **同一 path 想留两份配置**：切版本时把旧端点改成 `enabled: false` 即可与新的共存，校验不会报冲突（它本来就不注册路由）；但 `id` 仍然全局唯一，别复制出重复 id。运行时接口 `POST /endpoints/{id}/enabled` 改的是内存开关，不会让 `enabled: false` 的端点真正注册路由，要生效得改配置文件并重载。
+
+## 6. 传输模块配置（`transfer.yml`）
+
+传输模块默认关闭。开关在 `application.yml`，配置在独立的 `transfer.yml`（通过 `spring.config.import: optional:classpath:transfer.yml` 引入），两份文件互不覆盖。
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `modules.transfer.enabled` | `false` | 总开关：为 `false` 时数据源、JPA、`/transfer/**`、鉴权过滤器都不装配 |
+| `file.storage.console.enabled` | `false` | 传输模块自带管理台（`/transfer/console/**`）；与主应用同端口时务必关闭或改路径 |
+| `file.storage.safe-roots[]` | 必填 | 安全目录：`id`、`name`、`path`（**必须绝对路径**）、可选的扩展名/大小限制；不允许嵌套、`temp-dir` 不能落在里面 |
+| `file.storage.temp-dir` | `${FILE_ROOT}/tmp` | 分片临时目录，必须与安全目录同一分区（最终是原子 rename） |
+| `file.storage.auth.keys[]` | — | 机器调用凭据；`name`、`key`、`admin`、可选 IP 白名单。`reject-default-key: true` 时不允许内置默认值 |
+| `file.storage.auth.sign-secret` | — | 下载直链的签名密钥，泄露等于任何人可下载任意 fileId |
+| `file.storage.huge.*` | — | 分片默认大小、单文件上限、并发写、CRC 策略、秒传开关 |
+| `file.storage.quota.*` / `rate.*` | — | 配额与限速（按主体累计） |
+| `file.storage.disk.*` | — | 磁盘水位保护，超过拒绝写入而不是把卷写满 |
+| `transfer.datasource.*` | SQLite | 传输模块自己的元数据库：`url`、`driver-class-name`、`username`、`password`、池大小；与网关的 datasource 完全独立 |
+| `transfer.jpa.*` | — | `ddl-auto`、`dialect`（默认 `SQLiteDialect`）、`batch-size`、`time-zone`、`show-sql` |
+| `transfer.web.prefix` | `/transfer` | 传输模块的挂载前缀；改前缀时目录桥接的签名直链会跟着变 |
+
+注意：
+
+- `safe-roots[].path` 必须是绝对路径，`./data/transfer` 会在启动时报「安全目录必须是绝对路径」；建议写成 `${FILE_ROOT:${user.dir}/data/transfer}/docs` 这种形式。
+- SQLite 同一时刻只有一个写者，`transfer.datasource.url` 若是 SQLite，连接池会自动加 `PRAGMA busy_timeout=5000`；并发写高的场景建议换 PostgreSQL/MySQL。
+- 目录端点的 `directory.transfer.root-id` 必须能在 `safe-roots` 里找到，且 `directory.path` 与该安全目录解析后的真实路径一致，启动期校验不通过会直接失败。

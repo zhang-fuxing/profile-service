@@ -265,63 +265,66 @@ spring:
 - `directory.path` 与 `safe-roots[].path` 必须指向同一目录（`toRealPath()` 后比较），否则上传落到 A、浏览看到 B；
 - `modules.transfer.enabled=false` 时配置了 `transfer` 段 → 启动报错，而不是静默降级。
 
-### 7.2 上传流程（浏览器直连）
+### 7.2 上传流程（网关代理，已实现）
+
+浏览器不直连 transfer，也不持有 transfer 的 API Key：
 
 ```
 目录页 JS
-  │ 1. POST /transfer/api/v1/upload/init
-  │    rootId=docs&relPath=a/b.bin&totalSize=...&sha256=...
-  │    → 命中秒传：直接完成
-  │    → 未命中：返回 uploadId + chunkSize
-  │ 2. PUT /transfer/api/v1/upload/{uploadId}/chunk/{n}   （2~4 并发）
-  │ 3. POST /transfer/api/v1/upload/{uploadId}/complete
+  │ 1. POST /__gateway/directory-chunks/init?endpoint=..&dir=..&filename=..&size=..
+  │    → 网关校验目录会话/公开可写、大小上限、路径不越界
+  │    → 调 HugeFileStorage.init(resume=true)，返回 uploadId/chunkSize/chunkCount/uploaded
+  │ 2. POST /__gateway/directory-chunks/chunk?uploadId=..&index=n   （请求体=分片字节，串行）
+  │ 3. POST /__gateway/directory-chunks/complete?uploadId=..
   ▼
-transfer 落盘（预分配 + 随机写 + 原子 rename）
+transfer 落盘（预分配 + 随机写 + 原子 rename），目录页刷新后拿到签名直链
 ```
 
-- 字节不经过 gateway，网关只负责页面与登录态；
-- 断点续传：刷新页面后 `POST /upload/status-batch` 查已传分片，继续传；
-- 目录上传：`POST /upload/init-batch` 一次建好整棵目录的会话，再逐个分片；
-- 秒传前提：`file.storage.huge.require-verified-instant-source=true`（默认），只认同服务端算过哈希的记录。
+为什么单独开 `/__gateway/directory-chunks` 而不是复用目录端点的 `POST ?action=chunk`：网关构建请求上下文时会预读请求体（给模板/SpEL 用），等到目录渲染器取输入流时已经是空的，分片必须独占请求体。
 
-### 7.3 下载流程
+当前实现边界：
 
-目录列表渲染时，每个条目按 `relPath` 查一次 transfer 的 `GET /api/v1/storage/roots/{rootId}/tree?path=...`，拿到 `fileId`：
+- **断点续传**：`init` 复用同路径、同大小的未完成会话并返回 `uploaded`，刷新页面重选同一个文件只补缺片；
+- **同名策略**：`RENAME`，与网关原来的「自动追加序号」一致；
+- **未做**：sha256 秒传（页面没算哈希）、`init-batch` 批量建目录、并发分片（现在是串行，单文件稳定，后续可按 `directory.transfer.concurrency` 放开）；
+- 权限：完全由目录会话（或公开可写）决定，传输入口不接受 transfer 的 Key。
 
-- **有 `fileId`**：链接指向 `/transfer/api/v1/files/{fileId}/download`，支持 Range、断点、限速；
+### 7.3 下载流程（已实现）
+
+目录列表渲染时，用 `FileRecordRepository.findByRootIdAndStatusAndRelPathIn` **一次**查出当前目录所有 `relPath → fileId`：
+
+- **有 `fileId`**：列表里的下载链接换成 `FileLinkService.issue()` 签发的直链（只对单个 fileId 有效、带时效），直接访问文件路径则 302 到该直链，支持 Range、断点、限速；
 - **无 `fileId`**（历史文件、直接拷进磁盘的文件）：走网关原有 `renderFile`，行为不变。
 
 这样存量目录不需要迁移元数据，天然兼容；只有经过 transfer 上传的新文件才享受大文件能力。
 
-### 7.4 鉴权桥接
+### 7.4 鉴权（已实现，比原方案更轻）
 
-transfer 有自己的 API Key / 会话票据，目录页有自己的 RSA 登录，不能让用户登录两次：
+原方案打算「目录登录后用内部 Key 换 transfer 会话票据，再把 `ft_session` 回写浏览器」。实现时没有走这条路：
 
-1. 目录登录成功后，网关服务端用内部 Key 调 `POST /transfer/api/v1/auth/session`，拿到 `ft_session` 票据；
-2. 网关把该 Cookie 回写给浏览器，`Path=/transfer`、`HttpOnly`、`SameSite=Lax`；
-3. 浏览器后续的分片上传/下载自动携带，transfer 侧按票据鉴权；
-4. 目录登出时同时清 `ft_session`。
+- 上传：网关在同一进程内直接调 `HugeFileStorage`，凭据是目录自己的会话 Cookie；transfer 的 Key 不下发；
+- 下载：用签名直链（`fileId` + `expires` + `signature`），浏览器不需要任何 transfer 凭据，公开目录也能安全使用。
 
-网关侧只持有一把内部 Key（`file.storage.auth.keys` 里 `name: internal`），不落浏览器。
+结论：不需要票据桥，少一套 Cookie 生命周期，也不用担心浏览器拿到 transfer 全量 API 的权限。
 
 ### 7.5 降级
 
 | 情况 | 行为 |
 | --- | --- |
-| transfer 未启用 | 目录端点走旧实现，配置了 `transfer` 段则启动失败 |
-| transfer 运行中不可用 | 上传接口 502 + 明确错误码；下载回落到网关本地流 |
+| transfer 未启用 | 目录端点走旧实现；配置了 `transfer` 段则启动失败（`TransferDirectoryValidator`） |
+| 模块开启但端点没配 `transfer` | 上传仍走网关整文件流式上传，下载走本地流 |
 | 文件无 `fileId` | 下载回落网关本地流 |
-| 磁盘水位超限 | transfer 返回 507，目录页提示，不做静默重试 |
+| 磁盘水位超限 / 配额不足 | transfer 抛 507/配额错误，前端显示原始错误消息，不静默重试 |
 
 ## 8. 实施阶段
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
 | P0（已完成） | Boot 4 编译探测 | 90 类 `BUILD SUCCESS`，2 处改动 |
-| P1 | 迁入代码、包结构、三开关、`transfer.yml`、JPA 显式装配 | `--modules.transfer.enabled=false` 启动与现在完全一致；`=true` 能起 |
-| P2 | transfer 原样跑通：API、元数据库建表、上传下载冒烟 | 1GB 分片上传 + Range 下载 + 重启续传 |
-| P3 | 目录桥：`transfer` 配置段、校验、列表 fileId、上传组件改分片、票据桥 | 目录页传 10GB 文件，刷新后续传，下载断点 |
-| P4 | 控制台（可选）、配额/限速联调、监控指标、文档 | 压测 + 运维手册 |
+| P1（已完成，`1043990`） | 迁入代码、包结构、三开关、`transfer.yml`、JPA 显式装配 | 关闭时启动与原来完全一致；开启后 99 个测试全绿 |
+| P2（已完成） | transfer 原样跑通：API、建表、上传下载冒烟 | 分片上传 + Range + 鉴权 + 前缀隔离实测通过（1GB 压测未单独做） |
+| P3（已完成，`afe5119`、`54a20f4`） | 目录桥：`transfer` 配置段、校验、列表 fileId、签名直链下载、网关代理分片上传 | 112 个测试全绿；上传 23B 多分片 → 目录直链 → 302 下载内容一致 |
+| P4（待做） | 控制台（可选）、配额/限速联调、监控指标、文档 | 压测 + 运维手册 |
 
 P1 是分水岭：它只加装配、不改业务代码，风险最低。P2 之后再动目录页面。
 

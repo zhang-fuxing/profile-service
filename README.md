@@ -38,6 +38,8 @@
 | 配置增强 | 配置文件在线校验/保存、自动历史备份与回滚、OpenAPI/Postman/HAR 一键转 endpoints YAML |
 | 回放与断言 | 请求记录一键重放；端点可配状态码、Content-Type、body 包含/不包含、耗时上限断言 |
 | 启动即校验 | 路由冲突、正则非法、占位符拼错、文件缺失等在启动期暴露，fail-fast |
+| 文件传输模块（可选） | 同一进程内嵌 `com.kingshine.filetransfer`：安全目录、分片上传/秒传/断点续传、限速、配额、Range 下载；默认关闭，`modules.transfer.enabled=true` 开启，挂在 `/transfer/**` |
+| 目录端点复用大文件能力 | 目录配置 `transfer.root-id` 后：列表里的下载换成 transfer 签名直链（302），上传走网关代理分片（`/__gateway/directory-chunks`），未登记 fileId 的存量文件仍走本地流 |
 
 ## 快速开始
 
@@ -77,6 +79,56 @@ profile-service
     │   └── sample/profiles-export.csv
     └── test  # 34 个端到端用例，真实启动 Tomcat
 ```
+
+## 文件传输模块（可选）
+
+传输模块是「内嵌」形态：同一份 jar、同一个进程、同一条启动命令，只是默认关闭。
+
+```bash
+# 只跑端点服务（默认，与融合前完全一致）
+java -jar target/profile-service-1.0.0-SNAPSHOT.jar
+
+# 两个模块一起开
+java -jar target/profile-service-1.0.0-SNAPSHOT.jar --modules.transfer.enabled=true
+```
+
+三个开关（`application.yml`）：
+
+| 配置 | 作用 |
+| --- | --- |
+| `modules.transfer.enabled` | 总开关：是否装配传输模块（数据源、JPA、`/transfer/**`、过滤器） |
+| `file.storage.console.enabled` | 传输模块自带的管理台页面，默认关闭，避免与主应用静态资源冲突 |
+| `gateway.*` 相关开关 | 端点服务与之前一致，不受传输模块影响 |
+
+两套配置各管各的，互不覆盖：
+
+- `application.yml`（+ `endpoints/*.yml`）：网关、端点、管理台；
+- `transfer.yml`：`file.storage.*`（安全目录、分片、配额、限速、鉴权 Key）与 `transfer.datasource.*` / `transfer.jpa.*`（传输模块自己的元数据库，默认 SQLite）。通过 `spring.config.import: optional:classpath:transfer.yml` 引入。
+
+目录端点复用大文件能力，只需加一段 `transfer`：
+
+```yaml
+- id: share-docs
+  path: /share/docs/**
+  methods: [GET, POST]
+  response:
+    type: directory
+    directory:
+      path: ${FILE_ROOT:./data/transfer}/docs   # 必须与 safe-roots 指向同一目录
+      upload: true
+      transfer:
+        root-id: docs       # 对应 file.storage.safe-roots[].id
+        mode: chunked
+        chunk-size: 8388608
+```
+
+开启后：
+
+- `GET /transfer/api/v1/storage/roots`（带 `X-API-Key`）可独立使用传输模块 API；
+- 目录页下载链接自动指向 transfer 签名直链，直接访问文件路径会 302 过去，支持 Range/断点；
+- 目录页上传自动切片，刷新后重选同一个文件可续传；没配 `transfer` 的目录端点行为不变。
+
+配置字段、开关矩阵与实现取舍见 `docs/TRANSFER-MODULE-PLAN.md`。
 
 ## 示例接口
 
