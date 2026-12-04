@@ -20,3 +20,8 @@ config/local/
 
 # 录制落盘默认目录（含请求体，可能有敏感数据）
 recordings/
+
+# 管理台前端工程：依赖与独立部署产物不入库，打进 jar 的 spa/ 产物要提交
+admin-ui/node_modules/
+admin-ui/dist/
+admin-ui/.vite/

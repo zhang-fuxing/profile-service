@@ -1,6 +1,6 @@
 ---
 name: profile-service-dev
-description: "维护和扩展 profile-service（Spring Boot 配置化 HTTP mock/gateway）时使用。场景包括：新增/修改响应类型与端点 YAML、目录共享与访问控制、Thymeleaf 管理台与静态 JS、OpenAPI/Postman/HAR 导入、配置历史回滚、请求录制/回放/断言，以及排查路由、渲染、占位符、热加载和集成测试问题。"
+description: "维护和扩展 profile-service（Spring Boot 配置化 HTTP mock/gateway）时使用。场景包括：新增/修改响应类型与端点 YAML、目录共享与访问控制、Vue 3 管理台（admin-ui，Vite 双模式构建）与旧 Thymeleaf 页回退、OpenAPI/Postman/HAR 导入、配置历史回滚、请求录制/回放/断言，以及排查路由、渲染、占位符、热加载和集成测试问题。"
 ---
 
 # Profile Service 开发
@@ -9,7 +9,7 @@ description: "维护和扩展 profile-service（Spring Boot 配置化 HTTP mock/
 
 ## 必须遵守的规则
 
-1. **先读再改**：改配置字段前读 `EndpointDefinition`、`EndpointConfigLoader`、`ConfigValidator`；改响应先读 `BodyRenderer`/`ResponseRendererRegistry`；改管理台先读 `AdminPageController` 与对应模板/JS。
+1. **先读再改**：改配置字段前读 `EndpointDefinition`、`EndpointConfigLoader`、`ConfigValidator`；改响应先读 `BodyRenderer`/`ResponseRendererRegistry`；改管理台先读 `AdminPageController` 与 `admin-ui/src` 下对应视图/`api.ts`。
 2. **配置即契约**：新增 YAML 字段必须同步 model、loader（kebab-case）、validator、示例配置、文档、测试。启动期 `fail-fast`，错误配置直接让应用起不来。路由冲突只比较 `enabled: true` 的接口（disabled 不注册路由，可与启用接口同 path+method 共存），但 id 唯一、字段/参数/正则校验对全部接口一视同仁。
 3. **动态目录路由只能用 `/**`**：`AntPathMatcher` 不支持 `{*path}` 这类捕获模式，运行时会抛 `Capturing patterns (*path) are not supported`。剩余路径由渲染器按通配符所在路径段截取。
 4. **保存配置走整体校验**：`EndpointConfigFileService.save` 用「当前快照去掉目标文件 + 新内容」校验，写盘后 `registry.reload()`，失败回滚。不要绕过它直接写 YAML。
@@ -33,6 +33,18 @@ $env:JAVA_HOME='D:\env\java\17'
 
 需要一次跑编译、全量测试和 `git status` 时执行 `scripts/verify.ps1`。
 
+改管理台前端后（`admin-ui/`）：
+
+```powershell
+Push-Location admin-ui
+npm install
+npm run typecheck        # vue-tsc --noEmit，类型不过不要提交
+npm run build:jar        # 产物写进 src/main/resources/static/gateway/spa
+Pop-Location
+```
+
+`npm run build:standalone` 产出 `admin-ui/dist` 用于独立部署；`mvn -Pwith-ui package` 会在 Maven 里跑前两步，需要本机 node。
+
 ## 关键代码地图
 
 | 区域 | 入口 |
@@ -41,7 +53,7 @@ $env:JAVA_HOME='D:\env\java\17'
 | 请求执行链 | `GatewayEndpointExecutor`、`GatewayRequestContextFactory`、`GatewayParamResolver`、`ScenarioSelector` |
 | 渲染 | `render/BodyRenderer`、`ResponseRendererRegistry`、各 `*Renderer` |
 | 配置 | `config/EndpointConfigLoader`、`EndpointDefinition`、`ResponseDefinition`、`support/ConfigValidator` |
-| 管理台页面 | `web/AdminPageController`、`templates/gateway/pages/*.html`、`static/gateway/admin-*.js`；配置页编辑器增强在 `static/gateway/admin-yaml-editor.js` |
+| 管理台页面 | `web/AdminPageController`（发 index.html + 302）、`web/GatewayAdminUiConfig`（`/ui/assets/**` 资源映射）、`admin-ui/src/views/*.vue`、`admin-ui/src/lib/yaml-editor.ts`；产物 `static/gateway/spa/` |
 | 管理 API | `web/GatewayAdminController`；认证 `GatewayAdminAuthFilter`、`AdminAuthService` |
 | 目录共享 | `DirectoryDefinition`、`render/DirectoryRenderer`、`render/DirectoryAuthService`、`templates/gateway/directory.html`、`directory-login.html` |
 | 目录写操作 | `DirectoryRenderer.handleWrite`（上传/新建目录） + `static/gateway/directory.js`；大文件走 `DirectoryUploadRequest` + `storeStreamedFile` 流式落盘 |
@@ -133,15 +145,19 @@ endpoints:
 
 ## 管理台约定
 
-- 三个页面：`/__gateway/ui`（接口概览）、`/__gateway/ui/requests`（请求记录/重放）、`/__gateway/ui/config`（配置编辑/历史/导入）。
-- 页面用 Thymeleaf 片段 `gateway/fragments/header`，静态资源在 `static/gateway/`；新增页面同时改 `AdminPageController` 与页头导航。
-- 页面认证：`admin-token` 非空时登录后签发 HttpOnly `GW_ADMIN_SESSION` Cookie；接口也接受 `X-Admin-Token`。
+- 前端是独立工程 `admin-ui/`（Vue 3 + Vite + TS），源码在 `admin-ui/src`：`views/*.vue` 三页、`api.ts`（apiBase 运行时解析 + `X-Admin-Token`）、`lib/yaml-editor.ts`（TS 版编辑器）、`styles/admin.css`。后端只发 index.html。
+- 路由用 hash：`#/endpoints`、`#/requests`、`#/config`；`AdminPageController` 把 `/ui`、`/ui/endpoints|requests|config` 302 到对应地址，`/ui/` 返回 `classpath:/static/gateway/spa/index.html`。**不要加 history fallback**，也别把 `base` 从 `./` 改成绝对路径（`admin-path` 可配）。
+- 资源映射在 `web/GatewayAdminUiConfig`：`{admin-path}/ui/assets/**` → `classpath:/static/gateway/spa/assets/`。改产物目录要同步这里。
+- `gateway.admin-ui` 默认 `spa`，`legacy` 回退 Thymeleaf 三页（`templates/gateway/pages/*.html` + `static/gateway/admin-*.js`，仅过渡保留，不再加功能）。
+- 构建：`npm run build:jar` 内嵌、`npm run build:standalone` 独立部署、`npm run typecheck`。`mvn package` 用仓库里已提交的 spa 产物（不依赖 node），`mvn -Pwith-ui package` 才现场重建。
+- 页面认证：`admin-token` 非空时先 `GET /session` 判断 `required/authenticated`，前端 `POST /session` 换 Cookie；跨域部署用 `sessionStorage` + `X-Admin-Token`（`allow-credentials=false`，不能靠第三方 Cookie）。
 - 配置页保存前先 `validate`，保存后刷新历史；导入只接受 OpenAPI/Postman/HAR 的 **JSON**，不支持 YAML。
 - 历史备份在配置文件同目录 `.config-history/<文件名>/`，每文件最多 100 份。
-- 配置页编辑器是 `admin-yaml-editor.js`（零依赖）挂在 `#config-editor` 上：行号栏不是独立滚动容器，而是内部 `.yaml-gutter-inner` 用 `translateY(-scrollTop)` 平移，改这里别再回到 `gutter.scrollTop`（可滚范围不同会卡住、错行）。`wrap="off"` + `white-space: pre` 必须保留，软换行会让行号与视觉行对不上。
-- 编辑行为用 `setRangeText` 而不是 `value=`，为了保住浏览器撤销栈；`setRangeText` **不会派发 `input` 事件**，所以每次改文本后要显式调用 `afterEdit()`（行号、滚动、体检）。
-- 缩进体检是纯函数 `GatewayYamlEditor.scanIndent(text, 2)`，只提示不改内容（自动格式化会丢注释）。多行文本块按首行缩进整体放行，避免误报。`example.yml` 与 `test-endpoints.yml` 必须零告警，改规则先跑这两个文件。
+- 编辑器行号栏不是独立滚动容器，而是内部 `.yaml-gutter-inner` 用 `translateY(-scrollTop)` 平移，改这里别再回到 `gutter.scrollTop`（可滚范围不同会卡住、错行）。`wrap="off"` + `white-space: pre` 必须保留，软换行会让行号与视觉行对不上。
+- 编辑行为用 `setRangeText` 而不是 `value=`，为了保住浏览器撤销栈；`setRangeText` **不会派发 `input` 事件**，所以每次改文本后要显式调用 `refresh()`（行号、滚动、体检）。组件卸载必须 `dispose()`，否则 keydown/resize/ResizeObserver 泄漏。
+- 缩进体检是纯函数 `scanIndent(text, 2)`，只提示不改内容（自动格式化会丢注释）。多行文本块按首行缩进整体放行，避免误报。`example.yml` 与 `test-endpoints.yml` 必须零告警，改规则先跑这两个文件。
 - 校验错误定位后端在 `support/YamlErrors`：`MarkedYAMLException` → line/column（Mark 是 0-based，要 +1）+ 中文 `hint` + `snippet`；结果通过 `ValidationResult.issues` 返回，`errors` 首条同时带「第 N 行第 M 列」以便纯文本场景。改错误文案时别把行号从 `errors` 里去掉，集成测试断言它以「第 」开头。
+- 测试分工：`AdminConsoleIntegrationTest` 固定 `gateway.admin-ui=legacy` 验旧页面；`AdminSpaIntegrationTest` 验 SPA 入口、302 与资源映射。改 SPA 行为别去改前者。
 
 ## 测试与排查技巧
 

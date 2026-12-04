@@ -159,7 +159,9 @@ public class CsvRenderer implements BodyRenderer {
 - `@RequestParam` / `@PathVariable` **一律写显式 `name`**：本项目未强制 `-parameters` 编译，靠参数名推断会在运行期绑不到值（曾导致故障注入参数恒为 0）。
 - 鉴权统一交给 `GatewayAdminAuthFilter`（请求头令牌或会话 Cookie），控制器方法不要重复校验；`/health`、登录和页面路由按过滤器白名单处理。
 - 返回结构保持 `Map<String,Object>` + 明确字段名，避免直接返回内部模型（防止后续字段变更破坏调用方）。
-- 管理台页面使用 Thymeleaf：`src/main/resources/templates/gateway/pages/*.html`，共用页头在 `templates/gateway/fragments/header.html`，样式与脚本在 `src/main/resources/static/gateway/`。新增管理接口时同步更新对应页面的调用与展示，页面本身不放敏感数据。
+- 管理台页面默认由 `admin-ui/`（Vue 3 + Vite + TS）单页应用提供：新增管理接口时同步更新 `admin-ui/src/api.ts` 的类型与对应 `views/*.vue`，样式集中在 `admin-ui/src/styles/admin.css`，页面本身不放敏感数据，令牌只存 `sessionStorage` 并走 `X-Admin-Token` 请求头。
+- 单页应用用 hash 路由，后端 `AdminPageController` 只负责发 index.html 与旧地址 302；`admin-path` 可配，前端不写死前缀，也不要在后端加 history fallback。
+- 旧 Thymeleaf 页面（`templates/gateway/pages/*.html` + `static/gateway/admin-*.js`）在 `gateway.admin-ui=legacy` 下仍可用，仅作过渡期回退，不再新增功能。
 
 ### 7.5 替换配置来源（Nacos/DB）
 

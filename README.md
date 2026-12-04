@@ -171,13 +171,28 @@ curl -X POST -H 'X-Admin-Token: your-token' -H 'Content-Type: text/plain' \
 curl -X POST -H 'X-Admin-Token: your-token' 'http://localhost:3000/__gateway/requests/1/replay'
 ```
 
-管理控制台使用 Thymeleaf 渲染，按功能拆成三个页面：
+管理控制台是 Vue 3 + Vite + TypeScript 单页应用（源码在 `admin-ui/`），按功能分三个 hash 路由：
 
-- `http://localhost:3000/__gateway/ui`：接口概览、搜索/来源过滤、重载、OpenAPI、故障注入与内存数据清理。
-- `http://localhost:3000/__gateway/ui/requests`：请求记录、详情、回放 YAML 与一键重放（按端点断言显示 PASS/FAIL）。
-- `http://localhost:3000/__gateway/ui/config`：端点配置文件查看、编辑、校验、保存、历史版本回滚，以及 OpenAPI/Postman/HAR 导入预览。编辑器带行号与缩进辅助（Tab/Shift+Tab 整块缩进、Enter 自动跟随、粘贴 Tab 自动转空格、实时缩进体检），校验失败按「第 N 行第 M 列」定位并可点击跳转。
+- `http://localhost:3000/__gateway/ui/#/endpoints`：接口概览、搜索/来源过滤、重载、OpenAPI、故障注入与内存数据清理。
+- `http://localhost:3000/__gateway/ui/#/requests`：请求记录、详情、回放 YAML 与一键重放（按端点断言显示 PASS/FAIL）。
+- `http://localhost:3000/__gateway/ui/#/config`：端点配置文件查看、编辑、校验、保存、历史版本回滚，以及 OpenAPI/Postman/HAR 导入预览。编辑器带行号与缩进辅助（Tab/Shift+Tab 整块缩进、Enter 自动跟随、粘贴 Tab 自动转空格、实时缩进体检），校验失败按「第 N 行第 M 列」定位并可点击跳转。
 
-配置了 `admin-token` 时，页面会先显示登录页，输入令牌后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。配置文件保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，保存成功后自动热加载，失败则回滚原文件；写盘前会自动备份到同目录 `.config-history/<文件名>/`，最多保留 100 份；classpath 内的配置只读。
+前端工程有两种构建与两种部署方式，同一份 `dist` 两边通用：
+
+```bash
+cd admin-ui
+npm install
+npm run dev               # 开发：5173，/__gateway 代理到 127.0.0.1:3000
+npm run build:jar         # 产物写进 src/main/resources/static/gateway/spa，随 jar 发布
+npm run build:standalone  # 产物写进 admin-ui/dist，交给 nginx 等静态服务器
+```
+
+- **打进 jar**：默认 `mvn package` 直接用仓库里已提交的产物，构建机不需要 node；改了前端源码后执行 `mvn -Pwith-ui package` 现场重建。
+- **分开部署**：静态服务器托管 `dist/`，把 `/__gateway` 反代到后端即可（同源零配置）；不方便反代时在 `dist/index.html` 的 `<head>` 注入 `window.__GATEWAY_ADMIN__={apiBase:"http://host:port/__gateway"}`，并把 `gateway.cors.allowed-origins` 收窄到站点来源。
+
+`gateway.admin-ui=legacy` 可回退到旧的 Thymeleaf 页面，旧模板与脚本暂时保留一个版本周期。
+
+配置了 `admin-token` 时，页面会先显示令牌入口，提交后由服务端签发 HttpOnly 会话 Cookie（12 小时），刷新页面无需重复输入；也可在控制台右上角直接填写令牌，令牌只存在浏览器 `sessionStorage`，不会拼进 URL。配置文件保存前会按「当前运行配置去掉该文件 + 编辑内容」整体校验，保存成功后自动热加载，失败则回滚原文件；写盘前会自动备份到同目录 `.config-history/<文件名>/`，最多保留 100 份；classpath 内的配置只读。
 
 ## 配置入口
 

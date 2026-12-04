@@ -14,6 +14,7 @@
 | `admin-path` | string | `/__gateway` | 管理端点前缀 |
 | `admin-enabled` | bool | `true` | 是否启用管理端点 |
 | `admin-token` | string | 空 | 非空时所有管理 API 需请求头 `X-Admin-Token` 或登录后签发的 HttpOnly 会话 Cookie；`/`、`/ui` 未登录时返回登录页，`/health` 保持公开。为空表示开发模式不鉴权 |
+| `admin-ui` | string | `spa` | 管理台前端实现：`spa` 用 `admin-ui/` 构建出的单页应用，`legacy` 回退到内置 Thymeleaf 页面 |
 | `endpoint-files` | list | — | 接口文件位置，支持 `classpath:gateway/endpoints/*.yml`、`file:./config/*.yml` |
 | `endpoints` | list | `[]` | 直接内联的接口定义，适合临时验证 |
 | `fail-fast` | bool | `true` | 配置校验失败是否阻止启动 |
@@ -46,9 +47,11 @@
 
 | 路径 | 方法 | 鉴权 | 用途 |
 | --- | --- | --- | --- |
-| `/`、`/ui` | GET | 是 | 接口概览页（Thymeleaf）：接口清单、搜索、来源过滤、重载、OpenAPI、故障注入；未登录时返回登录页 |
-| `/ui/requests` | GET | 是 | 请求记录页：列表、详情、回放 YAML |
-| `/ui/config` | GET | 是 | 配置文件页：查看、编辑、校验、保存 |
+| `/`、`/ui` | GET | 是 | 接口概览页：接口清单、搜索、来源过滤、重载、OpenAPI、故障注入；`admin-ui=spa` 时 302 到 `/ui/` 由单页应用接管 |
+| `/ui/` | GET | 是 | 单页应用入口（返回构建产物 index.html）；未登录时由前端展示令牌入口 |
+| `/ui/requests` | GET | 是 | 请求记录页；`spa` 模式下 302 到 `#/requests` |
+| `/ui/config` | GET | 是 | 配置文件页；`spa` 模式下 302 到 `#/config` |
+| `/ui/assets/**` | GET | 是 | 单页应用的 JS/CSS 静态资源，映射到 `classpath:/static/gateway/spa/assets/` |
 | `/session` | GET | 否 | 当前认证状态：`{required, authenticated}` |
 | `/session` | POST | 是 | 用 `X-Admin-Token` 登录，成功后写 `GW_ADMIN_SESSION`（HttpOnly、SameSite=Strict、12 小时） |
 | `/session` | DELETE | 否 | 退出登录并清 Cookie |
@@ -67,12 +70,45 @@
 | `/state` / `/state/{name}` | DELETE | 是 | 清空全部或指定 store |
 | `/config-files` | GET | 是 | 列出 `gateway.endpoint-files` 匹配到的配置文件；含 `name`、`path`、`writable`、`size`、`lastModified` |
 | `/config-files/{name}` | GET | 是 | 读取文件原文 |
-| `/config-files/{name}/validate` | POST | 是 | 请求体为 YAML 文本；按「当前配置去掉目标文件 + 新内容」整体校验，返回 `valid`、`endpointCount`、`endpointIds`、`errors` |
+| `/config-files/{name}/validate` | POST | 是 | 请求体为 YAML 文本；按「当前配置去掉目标文件 + 新内容」整体校验，返回 `valid`、`endpointCount`、`endpointIds`、`errors`、`issues`（行号/列号/中文提示/原文片段） |
 | `/config-files/{name}` | PUT | 是 | 校验通过后写回并热加载；仅允许 `file:` 磁盘资源，classpath 资源返回 409 |
 
 「鉴权」指 `admin-token` 非空时校验请求头 `X-Admin-Token` 或会话 Cookie；`admin-token` 为空时不校验。配置文件写回采用临时文件替换，reload 失败时自动恢复原内容。
 
 管理台页面里的「复制路径」「复制 YAML」不依赖 `navigator.clipboard`：只有 https/localhost 才有这个 API，内网 http + IP 访问时脚本会退回 `document.execCommand('copy')`；两条路都失败才会提示手动复制。
+
+### 1.2 管理台前端工程（admin-ui）
+
+管理台是独立的 Vue 3 + Vite + TypeScript 工程，源码在 `admin-ui/`，**不再依赖 Thymeleaf 渲染数据**：后端只发 index.html，页面数据全部走上面的管理 API。
+
+```bash
+cd admin-ui
+npm install
+npm run dev              # 本地开发，5173 端口，/__gateway 代理到 127.0.0.1:3000
+npm run build:jar        # 产物写进 src/main/resources/static/gateway/spa，随 jar 发布
+npm run build:standalone # 产物写进 admin-ui/dist，交给 nginx 等静态服务器
+npm run typecheck        # vue-tsc --noEmit
+```
+
+打包进 jar 有两种方式：
+
+| 方式 | 命令 | 说明 |
+| --- | --- | --- |
+| 用已提交的产物 | `mvn package` | 构建机不需要 node，直接用仓库里的 `static/gateway/spa` |
+| 现场重新构建前端 | `mvn -Pwith-ui package` | `with-ui` profile 在 `generate-resources` 阶段执行 `npm install` 与 `npm run build:jar`，需要本机有 node |
+
+两种部署方式共用同一份 `dist`：
+
+- **jar 内嵌**：访问 `{admin-path}/ui/`，前端与 API 同源，令牌走 `X-Admin-Token` 请求头（跨域时 Cookie 不可用，所以不用 Cookie）。
+- **独立部署**：静态服务器托管 `dist/`，两种接法任选其一：
+  1. 反代（推荐）：把 `{admin-path}` 反代到后端，前端同源，零配置；
+  2. 跨域直连：在 `dist/index.html` 的 `<head>` 里加一行
+     `<script>window.__GATEWAY_ADMIN__={apiBase:"http://host:port/__gateway"};</script>`，
+     并把 `gateway.cors.allowed-origins` 收窄到静态站点来源。
+
+路由用 hash（`#/endpoints`、`#/requests`、`#/config`），因此刷新任意页面都不会 404，也不需要后端配置 history fallback；`admin-path` 改名后旧地址会自动 302 到对应 hash 路由。
+
+`gateway.admin-ui=legacy` 可回退到内置 Thymeleaf 页面，用于过渡期比对，旧页面模板与脚本暂时保留。
 
 ## 2. 接口文件
 

@@ -385,17 +385,20 @@ class GatewayIntegrationTest {
 
     @Test
     void adminConsolePageIsServed() throws Exception {
-        HttpResponse<String> page = exchange("GET", "/__gateway/ui", Map.of(), null);
+        // /ui 没有尾斜杠时必须先跳转，否则页面里的 ./assets 会解析到上一级
+        HttpResponse<String> entry = exchange("GET", "/__gateway/ui", Map.of(), null);
+        assertEquals(302, entry.statusCode());
+        assertEquals("/__gateway/ui/", entry.headers().firstValue("Location").orElse(""));
+
+        HttpResponse<String> page = exchange("GET", "/__gateway/ui/", Map.of(), null);
         assertEquals(200, page.statusCode());
         assertTrue(page.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
         assertTrue(page.body().contains("管理控制台"));
-        assertTrue(page.body().contains("重新加载配置"));
-        assertTrue(page.body().contains("来源文件"), "接口列表应展示来源文件列");
-        assertTrue(page.body().contains("source-filter"), "应提供按来源文件过滤的下拉框");
+        assertTrue(page.body().contains("id=\"app\""), "应返回单页应用外壳");
 
         HttpResponse<String> root = exchange("GET", "/__gateway", Map.of(), null);
-        assertEquals(200, root.statusCode(), "管理前缀根路径也应能打开控制台");
-        assertTrue(root.body().contains("管理控制台"));
+        assertEquals(302, root.statusCode(), "管理前缀根路径也应能打开控制台");
+        assertEquals("/__gateway/ui/", root.headers().firstValue("Location").orElse(""));
     }
 
     @Test

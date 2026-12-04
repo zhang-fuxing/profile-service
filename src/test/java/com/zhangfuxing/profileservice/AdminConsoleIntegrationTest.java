@@ -23,9 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 管理台认证与配置文件读写接口测试：使用独立上下文配置非空 admin-token。
+ *
+ * <p>页面断言针对内置 Thymeleaf 实现，因此显式关闭单页应用；SPA 入口见
+ * {@link AdminSpaIntegrationTest}。</p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "gateway.admin-token=test-admin-token")
+        properties = {"gateway.admin-token=test-admin-token", "gateway.admin-ui=legacy"})
 @ActiveProfiles("test")
 class AdminConsoleIntegrationTest {
 
