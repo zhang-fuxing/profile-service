@@ -171,6 +171,89 @@ xml:
 
 数组元素统一渲染为 `<item>`；需要精确控制时改用 `body` 字符串模板。
 
+#### 2.3.2 SOAP 接口（`text/xml`）
+
+SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPAction` 头 + `Accept: text/xml`，握手要求三件事同时成立，缺一件就会在下一层报错：
+
+1. **`produces` 必须包含 `text/xml`**。`strict-content-negotiation` 默认 `true`，`Accept: text/xml` 打到只声明 `produces: [application/json]` 的端点会直接 406 `NOT_ACCEPTABLE`。媒体类型比较忽略 `charset` 参数，写 `text/xml;charset=utf-8` 即可匹配 `text/xml`。
+2. **入参不能用 `in: JSON`**。`ParamLocation` 只有 `QUERY/PATH/HEADER/COOKIE/JSON/FORM/BODY`，没有 XML/XPath；SOAP 信封是整段 XML，`in: JSON` 永远取不到字段。只补 `produces` 的话，406 会变成 401「缺失目标接口代码」。要从信封里取字段，用 `in: BODY`（值是整段信封）或 `${spel: ...}` 从 `#body` 提取。
+3. **响应用 `type: text` 手写信封**。`XmlWriter` 的元素/属性名只接受 `[A-Za-z_][A-Za-z0-9._-]*`，**不接受 `soap:` 这类带冒号的前缀**，所以 `type: xml` 生成不出 `<soap:Envelope>`。手写 `body` + `content-type: text/xml;charset=utf-8` 是唯一能精确控制前缀、`xsi:type`、CDATA 的写法；不需要前缀时也可以用 `type: xml` + 默认命名空间（元素名 `Envelope`、属性 `@xmlns`），由框架负责转义。
+
+最小可用写法（响应入参回显，实测 200 + `text/xml;charset=utf-8`）：
+
+```yaml
+- id: xinan.InterfaceBus
+  path: /InterfaceBus.asmx
+  methods: [POST]
+  consumes: [text/xml, application/soap+xml]     # SOAP 1.2 客户端用 application/soap+xml
+  produces: [text/xml;charset=utf-8]
+  request:
+    body-required: true
+  response:
+    status: 200
+    type: text
+    content-type: text/xml;charset=utf-8
+    body: |
+      <?xml version="1.0" encoding="utf-8"?>
+      <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+        <soap:Body>
+          <CallInterfaceResponse xmlns="http://tempuri.org/">
+            <CallInterfaceResult><![CDATA[{"Status":1,"Error":"","Data":{"function":"${spel: #body.contains('<InterfaceCode>') ? #body.replaceAll('(?s)^.*?<InterfaceCode>(.*?)</InterfaceCode>.*$', '$1').trim() : ''}"}}]]></CallInterfaceResult>
+          </CallInterfaceResponse>
+        </soap:Body>
+      </soap:Envelope>
+```
+
+要点：
+
+- 业务值放进 `<![CDATA[...]]>`，`type: text` **不做任何 XML 转义**；JSON 里含引号的内层字段再补 `.replace('"', '\\"')`，否则 CDATA 保住 XML 合法性、JSON 本身却是坏的。
+- `replaceAll` 无匹配时原样返回整段 body，务必用 `#body.contains('<X>')` 包一层三元，否则字段缺失时会把整个信封回显出去。
+- 同时服务 SOAP 与 JSON 调用方用 `variants`（`text/xml` 放第一项，无 `Accept` 时取第一项）：
+
+```yaml
+  consumes: [text/xml, application/json]
+  produces: [text/xml;charset=utf-8, application/json;charset=utf-8]
+  response:
+    variants:
+      text/xml:
+        type: text
+        content-type: text/xml;charset=utf-8
+        body: |
+          ...
+      application/json:
+        type: json
+        json: { Status: 1, Error: '' }
+```
+
+- **错误响应**：参数校验失败、`body-required`、路由 406/415 的错误体固定是 `application/json`（`GatewayErrorWriter`），SOAP 客户端往往直接报解析失败。要返回规范 Fault，就把 `params.required` 交给场景判断：
+
+```yaml
+  request:
+    body-required: false
+  response: { ... 正常信封 ... }
+  scenarios:
+    - name: missing-interface-code
+      when:
+        - source: body
+          key: ''                                  # body 条件必须显式给空 key，否则恒不匹配
+          matches: '(?s)^(?!.*<InterfaceCode>\s*\S).*$'
+      response:
+        status: 500
+        type: text
+        content-type: text/xml;charset=utf-8
+        body: |
+          <?xml version="1.0" encoding="utf-8"?>
+          <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+            <soap:Body>
+              <soap:Fault>
+                <faultcode>soap:Client</faultcode>
+                <faultstring>缺失目标接口代码</faultstring>
+              </soap:Fault>
+            </soap:Body>
+          </soap:Envelope>
+```
+
+
 ### 2.4 `file`
 
 | 字段 | 类型 | 默认 | 说明 |
@@ -483,3 +566,4 @@ response:
 7. **multipart**：字段和文件会读入内存，受 `max-body-bytes` 限制；同名文件只保留第一个，原始报文不会整体记录，录制里只写字段名和文件元信息。
 8. **完整录制的代价**：`full-capture`/`persist-enabled` 会缓存完整响应体，文件下载类接口可能占用大量内存；同时落盘内容含真实请求体，目录要按敏感数据管理，`DELETE /requests` 不会删除已落盘文件。
 9. **SpEL 是脚本能力**：标准求值上下文可调用方法、引用类型。只在内部临时测试环境使用，配置来源必须可信；表达式里也不要写 `}`。
+10. **SOAP**：`Accept: text/xml` 打到 `produces` 只有 `application/json` 的端点会 406；只放开 `produces` 会转成 401（`in: JSON` 读不了 XML 信封）；`type: xml` 的元素名不接受 `soap:` 前缀，信封要用 `type: text` 手写。完整写法见 2.3.2。
