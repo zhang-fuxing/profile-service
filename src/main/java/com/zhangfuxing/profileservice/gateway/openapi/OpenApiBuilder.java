@@ -79,11 +79,14 @@ public class OpenApiBuilder {
         List<Map<String, Object>> parameters = new ArrayList<>();
         List<ParamDefinition> jsonParams = new ArrayList<>();
         List<ParamDefinition> formParams = new ArrayList<>();
+        List<ParamDefinition> xmlParams = new ArrayList<>();
         for (ParamDefinition param : endpoint.getRequest().getParams()) {
             if (param.getIn() == ParamLocation.JSON) {
                 jsonParams.add(param);
             } else if (param.getIn() == ParamLocation.FORM) {
                 formParams.add(param);
+            } else if (param.getIn() == ParamLocation.XML) {
+                xmlParams.add(param);
             } else {
                 parameters.add(parameter(param));
             }
@@ -92,8 +95,8 @@ public class OpenApiBuilder {
             operation.put("parameters", parameters);
         }
 
-        if (!jsonParams.isEmpty() || !formParams.isEmpty()) {
-            operation.put("requestBody", requestBody(endpoint, jsonParams, formParams));
+        if (!jsonParams.isEmpty() || !formParams.isEmpty() || !xmlParams.isEmpty()) {
+            operation.put("requestBody", requestBody(endpoint, jsonParams, formParams, xmlParams));
         }
 
         ResponseDefinition response = endpoint.getResponse();
@@ -184,11 +187,13 @@ public class OpenApiBuilder {
 
     private Map<String, Object> requestBody(EndpointDefinition endpoint,
                                             List<ParamDefinition> jsonParams,
-                                            List<ParamDefinition> formParams) {
+                                            List<ParamDefinition> formParams,
+                                            List<ParamDefinition> xmlParams) {
         Map<String, Object> body = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
         Map<String, Object> properties = new LinkedHashMap<>();
-        List<ParamDefinition> params = jsonParams.isEmpty() ? formParams : jsonParams;
+        List<ParamDefinition> params = !jsonParams.isEmpty()
+                ? jsonParams : (!xmlParams.isEmpty() ? xmlParams : formParams);
         for (ParamDefinition param : params) {
             Map<String, Object> schema = new LinkedHashMap<>();
             schema.put("type", schemaType(param.getType()));
@@ -207,7 +212,9 @@ public class OpenApiBuilder {
         if (!required.isEmpty()) {
             schema.put("required", required);
         }
-        String mediaType = jsonParams.isEmpty() ? "application/x-www-form-urlencoded" : "application/json";
+        String mediaType = !jsonParams.isEmpty()
+                ? "application/json"
+                : (!xmlParams.isEmpty() ? "text/xml" : "application/x-www-form-urlencoded");
         body.put("required", endpoint.getRequest().isBodyRequired() || !required.isEmpty());
         body.put("content", Map.of(mediaType, Map.of("schema", schema)));
         return body;

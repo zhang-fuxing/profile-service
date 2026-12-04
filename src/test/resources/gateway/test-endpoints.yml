@@ -509,3 +509,68 @@ endpoints:
       body-contains: ["assertion"]
       body-not-contains: ["forbidden"]
       max-duration-ms: 1000
+
+  - id: test-soap
+    path: /test/soap
+    methods: [POST]
+    consumes: [text/xml, application/soap+xml]
+    # text/xml 写进 produces 只是为了让 SOAP 客户端的 Accept 通过内容协商，
+    # 实际响应仍由 response.type 决定，这里是 JSON。
+    produces: [application/json, text/xml]
+    request:
+      body-required: true
+      params:
+        - name: InterfaceCode
+          in: XML
+          required: true
+          status: 401
+          message: 缺失目标接口代码
+        - name: AccessAccount
+          in: XML
+          required: false
+        - name: Paramters
+          in: XML
+          required: false
+        - name: Count
+          in: XML
+          type: INT
+          required: false
+    response:
+      status: 200
+      type: json
+      json:
+        status: 1
+        code: "${params.InterfaceCode}"
+        account: "${params.AccessAccount}"
+        param: "${params.Paramters}"
+        count: "${params.Count}"
+        raw: "${xml.Paramters}"
+        firstTag: "${xml.Paramters.tags.tag[0]}"
+  - id: test-soap-scenario
+    path: /test/soap-scenario
+    methods: [POST]
+    consumes: [text/xml, application/soap+xml]
+    produces: [application/json, text/xml]
+    request:
+      body-required: false
+      params:
+        - name: InterfaceCode
+          in: XML
+    response:
+      status: 200
+      type: json
+      json:
+        ok: true
+        code: "${params.InterfaceCode}"
+    scenarios:
+      - name: missing-interface-code
+        when:
+          - source: xml
+            key: InterfaceCode
+            exists: false
+        response:
+          status: 500
+          type: json
+          json:
+            code: PARAM_MISSING
+            message: 缺失目标接口代码

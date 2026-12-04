@@ -97,6 +97,14 @@ endpoints:
 
 响应体优先级：`file` > `json`/`xml` > `body`。`directory` 不能与 `file/body/json/xml` 同时配置。
 
+## 入参解析要点
+
+- 来源枚举在 `ParamLocation`：`QUERY/PATH/HEADER/COOKIE/JSON/FORM/XML/BODY`。新增来源必须同时补 `GatewayRequestContext.stringValue` 与 `effectiveValue` 两处 switch（枚举 switch 无 default，漏了编译不过）。
+- `in: XML` 由 `XmlBodyParser`（DOM，禁用 DOCTYPE/外部实体）把请求体转成 Map/List 树，`XmlPathLite` 按 `a.b.c`、`/a/b/c`、`items[0].x` 取值；**SOAP 信封自动下钻** `Envelope/Body` 下的唯一业务元素。命名空间按 localName 忽略，属性键带 `@`。
+- XML 解析失败只在端点声明了 `in: XML` 参数时才 400 `INVALID_XML_BODY`，其余端点保持原始 body 透传，避免误伤 proxy/echo。
+- 占位符 `${xml.<路径>}` 与 SpEL `#xml` 复用同一棵树；`${params.X}` 走已解析参数，和 JSON 完全一致。
+- SOAP 客户端带 `Accept: text/xml` 时，`produces` 必须含 `text/xml` 才不会被 406 拦；响应类型仍由 `response.type` 决定（可以继续返 JSON）。需要返回信封时 `XmlWriter` 不接受 `soap:` 前缀，要用 `type: text` 手写。
+
 ## 目录共享要点
 
 - 路径必须 `/**`；配置 `response.type: directory`，`directory.path` 只支持文件系统（不支持 `classpath:`）。

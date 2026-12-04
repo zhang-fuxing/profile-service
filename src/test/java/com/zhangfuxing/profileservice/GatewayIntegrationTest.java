@@ -170,6 +170,90 @@ class GatewayIntegrationTest {
         assertEquals(30, body.get("age").asInt());
     }
 
+    /** SOAP 信封：参数按元素名直接取，SOAP Body 会自动下钻。 */
+    private static final String SOAP_ENVELOPE = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+              <soap:Body>
+                <CallInterface xmlns="http://tempuri.org/">
+                  <InterfaceCode>QUERY-USER</InterfaceCode>
+                  <AccessAccount>demo</AccessAccount>
+                  <Count>3</Count>
+                  <Paramters>
+                    <id>7</id>
+                    <tags><tag>a</tag><tag>b</tag></tags>
+                  </Paramters>
+                </CallInterface>
+              </soap:Body>
+            </soap:Envelope>
+            """;
+
+    @Test
+    void soapEnvelopeParamsAreResolvedByElementName() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/soap",
+                Map.of("Content-Type", "text/xml; charset=utf-8"),
+                SOAP_ENVELOPE);
+        assertEquals(200, response.statusCode());
+        JsonNode body = objectMapper.readTree(response.body());
+        assertEquals("QUERY-USER", body.get("code").asText());
+        assertEquals("demo", body.get("account").asText());
+        assertEquals(3, body.get("count").asInt(), "in: XML 的 INT 参数应按类型转换");
+        JsonNode parameters = objectMapper.readTree(body.get("param").asText());
+        assertEquals("7", parameters.get("id").asText());
+        assertEquals("b", parameters.get("tags").get("tag").get(1).asText());
+        assertEquals(body.get("param").asText(), body.get("raw").asText(), "params 与 xml 占位符应取到同一子树");
+        assertEquals("a", body.get("firstTag").asText());
+    }
+
+    @Test
+    void soapMissingRequiredElementReturnsDeclaredStatus() throws Exception {
+        String withoutCode = """
+                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+                  <soap:Body>
+                    <CallInterface><AccessAccount>demo</AccessAccount></CallInterface>
+                  </soap:Body>
+                </soap:Envelope>
+                """;
+        HttpResponse<String> response = exchange("POST", "/test/soap",
+                Map.of("Content-Type", "application/soap+xml"), withoutCode);
+        assertEquals(401, response.statusCode());
+        assertEquals("PARAM_REQUIRED", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void invalidXmlBodyReturns400WhenEndpointDeclaresXmlParams() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/soap",
+                Map.of("Content-Type", "text/xml"), "<not-xml");
+        assertEquals(400, response.statusCode());
+        assertEquals("INVALID_XML_BODY", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void soapClientAcceptStillGetsJsonWhenProducesDeclaresBoth() throws Exception {
+        HttpResponse<String> response = exchange("POST", "/test/soap",
+                Map.of("Content-Type", "text/xml", "Accept", "text/xml", "SOAPAction", "\"http://tempuri.org/CallInterface\""),
+                SOAP_ENVELOPE);
+        assertEquals(200, response.statusCode(), "produces 里声明 text/xml 后 Accept 不应再 406");
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
+        assertEquals("QUERY-USER", objectMapper.readTree(response.body()).get("code").asText());
+    }
+
+    @Test
+    void xmlConditionSourceMatchesAndSupportsExistsFalse() throws Exception {
+        HttpResponse<String> absent = exchange("POST", "/test/soap-scenario",
+                Map.of("Content-Type", "text/xml"),
+                "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body/></soap:Envelope>");
+        assertEquals(500, absent.statusCode(), "exists: false 命中场景后应返回场景响应");
+        assertEquals("PARAM_MISSING", objectMapper.readTree(absent.body()).get("code").asText());
+
+        HttpResponse<String> present = exchange("POST", "/test/soap-scenario",
+                Map.of("Content-Type", "text/xml"), SOAP_ENVELOPE);
+        assertEquals(200, present.statusCode());
+        assertTrue(objectMapper.readTree(present.body()).get("ok").asBoolean());
+        assertEquals("QUERY-USER", objectMapper.readTree(present.body()).get("code").asText());
+    }
+
     @Test
     void fileResponseStreamsWithDownloadHeaders() throws Exception {
         HttpResponse<String> response = exchange("GET", "/test/file?keyword=vip", Map.of(), null);
@@ -280,11 +364,11 @@ class GatewayIntegrationTest {
         HttpResponse<String> list = exchange("GET", "/__gateway/endpoints", Map.of(), null);
         assertEquals(200, list.statusCode());
         JsonNode body = objectMapper.readTree(list.body());
-        assertEquals(33, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
+        assertEquals(35, body.get("endpointCount").asInt(), "test profile 应只加载测试接口文件");
         assertTrue(list.body().contains("test-basic"));
 
         JsonNode endpoints = body.get("endpoints");
-        assertTrue(endpoints.isArray() && endpoints.size() == 33);
+        assertTrue(endpoints.isArray() && endpoints.size() == 35);
         for (JsonNode endpoint : endpoints) {
             assertEquals("test-endpoints.yml", endpoint.get("sourceFile").asText(),
                     "每个接口都应标注来源文件，便于管理台按来源过滤");

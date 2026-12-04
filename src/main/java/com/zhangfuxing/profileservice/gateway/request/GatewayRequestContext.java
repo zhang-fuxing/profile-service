@@ -36,6 +36,9 @@ public final class GatewayRequestContext {
 
     private final JsonNode json;
 
+    /** XML 请求体解析出的参数根（SOAP 场景已下钻到 Body 下的业务元素）。 */
+    private final Map<String, Object> xmlRoot;
+
     private final String traceId;
 
     private final Map<String, Object> params = new LinkedHashMap<>();
@@ -54,6 +57,7 @@ public final class GatewayRequestContext {
                                  byte[] rawBody,
                                  String bodyCharset,
                                  JsonNode json,
+                                 Map<String, Object> xmlRoot,
                                  String traceId) {
         this.endpoint = endpoint;
         this.request = request;
@@ -67,6 +71,7 @@ public final class GatewayRequestContext {
         this.rawBody = rawBody;
         this.bodyCharset = bodyCharset;
         this.json = json;
+        this.xmlRoot = xmlRoot;
         this.traceId = traceId;
     }
 
@@ -123,6 +128,11 @@ public final class GatewayRequestContext {
         return json;
     }
 
+    /** XML 请求体的参数根；非 XML 请求或解析被跳过时为 {@code null}。 */
+    public Map<String, Object> xmlRoot() {
+        return xmlRoot;
+    }
+
     public String traceId() {
         return traceId;
     }
@@ -151,6 +161,7 @@ public final class GatewayRequestContext {
             case "cookie" -> cookies.get(key);
             case "form" -> form.get(key);
             case "json" -> JsonPathLite.readAsText(json, key);
+            case "xml" -> XmlPathLite.readAsText(xmlRoot, key);
             case "body" -> rawBodyText();
             default -> null;
         };
@@ -167,6 +178,7 @@ public final class GatewayRequestContext {
             case COOKIE -> cookies.get(key);
             case FORM -> form.get(key);
             case JSON -> JsonPathLite.readAsText(json, key);
+            case XML -> XmlPathLite.readAsText(xmlRoot, key);
             case BODY -> rawBodyText();
         };
     }
@@ -190,6 +202,7 @@ public final class GatewayRequestContext {
             case COOKIE -> cookies.get(name);
             case FORM -> form.get(name);
             case JSON -> JsonPathLite.readAsText(json, name);
+            case XML -> XmlPathLite.readAsText(xmlRoot, name);
             case BODY -> rawBodyText();
         };
     }

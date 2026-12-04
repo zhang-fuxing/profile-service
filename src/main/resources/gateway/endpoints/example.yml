@@ -542,3 +542,38 @@ endpoints:
         path: /api/v1/ping
         timeout-ms: 2000
         forward-headers: [X-Request-Id]
+
+  # ---------------------------------------------------------------------------
+  # 14. SOAP 入参：消费 SOAP 信封、返回 JSON
+  #     Accept: text/xml 的客户端也能进来；参数按元素名直接取（Body 自动下钻）
+  #     curl -X POST -H 'Content-Type: text/xml' --data @soap.xml .../InterfaceBus.asmx
+  # ---------------------------------------------------------------------------
+  - id: demo-soap-interface-bus
+    path: /api/v1/demo/InterfaceBus.asmx
+    methods: [POST]
+    description: SOAP 信封入参，按元素名取值，返回 JSON
+    tags: [soap]
+    consumes: [text/xml, application/soap+xml]
+    produces: [application/json, text/xml]
+    request:
+      body-required: true
+      params:
+        - name: InterfaceCode
+          in: XML
+          required: true
+          status: 401
+          message: 缺失目标接口代码
+        - name: AccessAccount
+          in: XML
+        - name: Paramters
+          in: XML
+    response:
+      status: 200
+      type: json
+      json:
+        Status: 1
+        Error: ''
+        Data:
+          function: "${params.InterfaceCode}"
+          username: "${params.AccessAccount}"
+          param: "${params.Paramters}"

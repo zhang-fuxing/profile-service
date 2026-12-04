@@ -70,10 +70,14 @@ public class ScenarioSelector {
                 ? "header" : condition.getSource().trim().toLowerCase(Locale.ROOT);
         String value = context.stringValue(source, condition.getKey());
 
+        boolean present = value != null && !value.isEmpty();
         if (condition.getExists() != null) {
-            boolean present = value != null && !value.isEmpty();
             if (condition.getExists() != present) {
                 return false;
+            }
+            // exists: false 命中时后面的取值判定不再适用
+            if (!present) {
+                return true;
             }
         }
         if (value == null) {

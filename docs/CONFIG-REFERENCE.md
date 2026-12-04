@@ -116,8 +116,8 @@ endpoints:
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `name` | string | 必填 | 参数名；`in: JSON` 时是字段路径 `user.name` 或 `/user/name` |
-| `in` | enum | `QUERY` | `QUERY` `PATH` `HEADER` `COOKIE` `JSON` `FORM` `BODY` |
+| `name` | string | 必填 | 参数名；`in: JSON`/`in: XML` 时是字段路径 `user.name`、`/user/name`，XML 数组用 `items[0].sku` |
+| `in` | enum | `QUERY` | `QUERY` `PATH` `HEADER` `COOKIE` `JSON` `FORM` `XML` `BODY` |
 | `required` | bool | `false` | 缺失时按 `status`/`message` 返回 |
 | `default-value` | string | — | 原样使用，不做占位符解析 |
 | `type` | enum | `STRING` | `STRING` `INT` `LONG` `DOUBLE` `BOOLEAN` `DATE` `DATETIME` `JSON` |
@@ -133,6 +133,11 @@ endpoints:
 
 `type: BOOLEAN` 接受 `true/false/1/0/yes/no/on/off`。
 `type: JSON` 会把值解析为对象/数组，可直接在结构化响应中引用。
+
+`in: XML` 读取 XML 请求体：元素名即键，同名兄弟元素是列表，属性键带 `@` 前缀（`@id`），命名空间按 localName 匹配。
+**SOAP 信封会自动下钻**到 `Envelope/Body` 下的唯一业务元素，因此 `name: InterfaceCode` 直接写元素名即可，不必写 `Body.CallInterface.InterfaceCode`。
+只在声明了 `in: XML` 参数时，非法的 XML 请求体才返回 400 `INVALID_XML_BODY`；其他端点仍按原始 body 透传。
+XML 请求体同时可通过占位符 `${xml.<路径>}` 读取（路径语义同 `name`），SpEL 里对应 `#xml`。
 
 ### 2.3 `response`
 
@@ -173,11 +178,59 @@ xml:
 
 #### 2.3.2 SOAP 接口（`text/xml`）
 
-SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPAction` 头 + `Accept: text/xml`，握手要求三件事同时成立，缺一件就会在下一层报错：
+SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPAction` 头 + `Accept: text/xml`。按响应形态分两种配法。
 
-1. **`produces` 必须包含 `text/xml`**。`strict-content-negotiation` 默认 `true`，`Accept: text/xml` 打到只声明 `produces: [application/json]` 的端点会直接 406 `NOT_ACCEPTABLE`。媒体类型比较忽略 `charset` 参数，写 `text/xml;charset=utf-8` 即可匹配 `text/xml`。
-2. **入参不能用 `in: JSON`**。`ParamLocation` 只有 `QUERY/PATH/HEADER/COOKIE/JSON/FORM/BODY`，没有 XML/XPath；SOAP 信封是整段 XML，`in: JSON` 永远取不到字段。只补 `produces` 的话，406 会变成 401「缺失目标接口代码」。要从信封里取字段，用 `in: BODY`（值是整段信封）或 `${spel: ...}` 从 `#body` 提取。
-3. **响应用 `type: text` 手写信封**。`XmlWriter` 的元素/属性名只接受 `[A-Za-z_][A-Za-z0-9._-]*`，**不接受 `soap:` 这类带冒号的前缀**，所以 `type: xml` 生成不出 `<soap:Envelope>`。手写 `body` + `content-type: text/xml;charset=utf-8` 是唯一能精确控制前缀、`xsi:type`、CDATA 的写法；不需要前缀时也可以用 `type: xml` + 默认命名空间（元素名 `Envelope`、属性 `@xmlns`），由框架负责转义。
+**A. 消费 SOAP 信封、返回 JSON（推荐给网关/联调）**
+
+```yaml
+- id: xinan.InterfaceBus
+  path: /InterfaceBus.asmx
+  methods: [POST]
+  consumes: [text/xml, application/soap+xml]   # SOAP 1.2 客户端用 application/soap+xml
+  produces: [application/json, text/xml]       # text/xml 只为放行 Accept，实际响应是 JSON
+  request:
+    body-required: true
+    params:
+      - name: InterfaceCode
+        in: XML                                # 直接写元素名，信封层级自动下钻
+        required: true
+        status: 401
+        message: 缺失目标接口代码
+      - name: AccessAccount
+        in: XML
+      - name: AccessPassword
+        in: XML
+      - name: Paramters
+        in: XML
+  response:
+    status: 200
+    type: json
+    json:
+      Status: 1
+      Error: ''
+      Data:
+        function: "${params.InterfaceCode}"
+        username: "${params.AccessAccount}"
+        securet: "${params.AccessPassword}"
+        param: "${params.Paramters}"
+```
+
+`in: XML` 的取值规则：
+
+- 元素名即参数名；嵌套写 `CallInterface.InterfaceCode` 或 `/CallInterface/InterfaceCode`；数组写 `items[0].sku`。
+- SOAP 信封 `Envelope/Body/业务元素` 会自动下钻一层，所以直接写 `InterfaceCode` 就够，不必带 `Body` 前缀。
+- 命名空间（`xmlns:soap`、`xmlns="http://tempuri.org/"`）按 localName 忽略，不用配。
+- 属性以 `@` 前缀读（`@id`）；`xmlns*` 声明不进树。
+- 同名兄弟元素是列表，`tags.tag[1]` 取第二个。
+- `type` 转换、`required`、`pattern`、`min/max` 与 JSON 参数完全一致；整段信封也可以用 `in: BODY` 或 `${body}` 拿。
+- 解析失败**只在端点声明了 `in: XML` 参数时**返回 400 `INVALID_XML_BODY`；没声明的端点仍按原始 body 透传。解析器禁用 DOCTYPE 与外部实体（XXE）。
+- 同时提供 `${xml.<路径>}` 占位符与 SpEL 的 `#xml` 变量，路径语义与参数名一致。
+
+`produces` 里那个 `text/xml` 是**接受声明**：`strict-content-negotiation` 默认 `true`，只要 `Accept: text/xml` 打进来而 `produces` 没有 `text/xml`，就会在路由层 406；加上它以后请求能进端点，实际响应的 `Content-Type` 仍由 `response.type`/`content-type` 决定（这里是 `application/json`）。
+
+**B. 返回 SOAP 信封（标准 SOAP 服务端）**
+
+`XmlWriter` 的元素/属性名只接受 `[A-Za-z_][A-Za-z0-9._-]*`，**不接受 `soap:` 这类带冒号的前缀**，所以 `type: xml` 生成不出 `<soap:Envelope>`。要精确控制前缀、`xsi:type`、CDATA，用 `type: text` 手写信封：
 
 最小可用写法（响应入参回显，实测 200 + `text/xml;charset=utf-8`）：
 
@@ -189,6 +242,9 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
   produces: [text/xml;charset=utf-8]
   request:
     body-required: true
+    params:
+      - name: InterfaceCode
+        in: XML
   response:
     status: 200
     type: text
@@ -198,7 +254,7 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
       <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
         <soap:Body>
           <CallInterfaceResponse xmlns="http://tempuri.org/">
-            <CallInterfaceResult><![CDATA[{"Status":1,"Error":"","Data":{"function":"${spel: #body.contains('<InterfaceCode>') ? #body.replaceAll('(?s)^.*?<InterfaceCode>(.*?)</InterfaceCode>.*$', '$1').trim() : ''}"}}]]></CallInterfaceResult>
+            <CallInterfaceResult><![CDATA[{"Status":1,"Error":"","Data":{"function":"${params.InterfaceCode}"}}]]></CallInterfaceResult>
           </CallInterfaceResponse>
         </soap:Body>
       </soap:Envelope>
@@ -207,7 +263,7 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
 要点：
 
 - 业务值放进 `<![CDATA[...]]>`，`type: text` **不做任何 XML 转义**；JSON 里含引号的内层字段再补 `.replace('"', '\\"')`，否则 CDATA 保住 XML 合法性、JSON 本身却是坏的。
-- `replaceAll` 无匹配时原样返回整段 body，务必用 `#body.contains('<X>')` 包一层三元，否则字段缺失时会把整个信封回显出去。
+- 取值优先用 `in: XML`/`${xml.*}`，不要再用 `#body.replaceAll(...)` 手搓正则——无匹配时它会原样返回整段 body，把整个信封回显出去。
 - 同时服务 SOAP 与 JSON 调用方用 `variants`（`text/xml` 放第一项，无 `Accept` 时取第一项）：
 
 ```yaml
@@ -225,7 +281,7 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
         json: { Status: 1, Error: '' }
 ```
 
-- **错误响应**：参数校验失败、`body-required`、路由 406/415 的错误体固定是 `application/json`（`GatewayErrorWriter`），SOAP 客户端往往直接报解析失败。要返回规范 Fault，就把 `params.required` 交给场景判断：
+- **错误响应**：参数校验失败、`body-required`、路由 406/415 的错误体固定是 `application/json`，SOAP 客户端往往直接报解析失败。要返回规范 Fault，就把 `params.required` 交给场景判断（场景条件支持 `source: xml`，可按元素是否存在命中）：
 
 ```yaml
   request:
@@ -234,9 +290,9 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
   scenarios:
     - name: missing-interface-code
       when:
-        - source: body
-          key: ''                                  # body 条件必须显式给空 key，否则恒不匹配
-          matches: '(?s)^(?!.*<InterfaceCode>\s*\S).*$'
+        - source: xml
+          key: InterfaceCode
+          exists: false
       response:
         status: 500
         type: text
@@ -363,11 +419,11 @@ SOAP 客户端（如 .NET asmx）发的是 `Content-Type: text/xml` + `SOAPActio
 
 | 字段 | 说明 |
 | --- | --- |
-| `source` | `header` `query` `path` `cookie` `form` `json` `body`，默认 header |
-| `key` | 来源中的键 |
+| `source` | `header` `query` `path` `cookie` `form` `json` `xml` `body`，默认 header |
+| `key` | 来源中的键；`xml` 来源写元素路径（同 `in: XML`），`body` 来源必须显式给空串 `key: ''` |
 | `value` | 精确匹配 |
 | `matches` | 正则全匹配 |
-| `exists` | `true` 存在 / `false` 不存在 |
+| `exists` | `true` 存在 / `false` 不存在；`false` 命中即视为条件成立，不再做后续值判定 |
 | `in` | 候选值集合 |
 | `ignore-case` | 字符串比较忽略大小写 |
 
@@ -501,6 +557,7 @@ response:
 | `cookie.<name>` | `${cookie.sid}` | Cookie |
 | `form.<name>` | `${form.username}` | 表单字段 |
 | `json.<path>` | `${json.user.name}` / `${json./user/name}` / `${json.items[0].sku}` | JSON 请求体字段 |
+| `xml.<path>` | `${xml.CallInterface.InterfaceCode}` / `${xml.tags.tag[1]}` | XML/SOAP 请求体元素，语义同 `in: XML`；属性写 `@id` |
 | `endpoint.id` / `endpoint.path` | `${endpoint.id}` | 当前接口 |
 | `uuid` | `${uuid}` | 随机 UUID |
 | `seq` | `${seq}` | 进程内自增序号 |
@@ -566,4 +623,4 @@ response:
 7. **multipart**：字段和文件会读入内存，受 `max-body-bytes` 限制；同名文件只保留第一个，原始报文不会整体记录，录制里只写字段名和文件元信息。
 8. **完整录制的代价**：`full-capture`/`persist-enabled` 会缓存完整响应体，文件下载类接口可能占用大量内存；同时落盘内容含真实请求体，目录要按敏感数据管理，`DELETE /requests` 不会删除已落盘文件。
 9. **SpEL 是脚本能力**：标准求值上下文可调用方法、引用类型。只在内部临时测试环境使用，配置来源必须可信；表达式里也不要写 `}`。
-10. **SOAP**：`Accept: text/xml` 打到 `produces` 只有 `application/json` 的端点会 406；只放开 `produces` 会转成 401（`in: JSON` 读不了 XML 信封）；`type: xml` 的元素名不接受 `soap:` 前缀，信封要用 `type: text` 手写。完整写法见 2.3.2。
+10. **SOAP**：`Accept: text/xml` 打到 `produces` 只有 `application/json` 的端点会 406；入参用 `in: XML`（信封层级自动下钻），不要用 `in: JSON`；要返回信封时 `type: xml` 的元素名不接受 `soap:` 前缀，得用 `type: text` 手写。完整写法见 2.3.2。

@@ -187,6 +187,8 @@ public class PlaceholderResolver {
                 (name, context) -> context.effectiveValue(ParamLocation.FORM, name));
         prefix(PlaceholderSyntax.JSON, (jsonPath, context) ->
                 toJavaValue(JsonPathLite.find(context.json(), jsonPath)));
+        prefix(PlaceholderSyntax.XML, (xmlPath, context) ->
+                XmlPathLite.readAsText(context.xmlRoot(), xmlPath));
         prefix(PlaceholderSyntax.FILE, this::uploadValue);
         prefix(PlaceholderSyntax.FAKE, (kind, context) -> FakeDataGenerator.generate(kind));
         prefix(PlaceholderSyntax.ENDPOINT, this::endpointValue);

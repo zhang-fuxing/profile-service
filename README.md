@@ -10,7 +10,7 @@
 | --- | --- |
 | 接口配置化 | 路径、方法、consumes/produces、超时延迟全部在 YAML 中声明 |
 | 动态注册路由 | 启动时把配置编译成路由，注册到自定义 `HandlerMapping`，无需重启写代码 |
-| 入参解析 | 来源支持 PATH / QUERY / HEADER / COOKIE / JSON / FORM / BODY，参数名可直接在响应中引用 |
+| 入参解析 | 来源支持 PATH / QUERY / HEADER / COOKIE / JSON / FORM / XML / BODY，参数名可直接在响应中引用；XML 支持 SOAP 信封自动下钻 |
 | 入参校验 | 必填、正则、长度、数值范围、类型转换；失败状态码可按参数配置（如缺租户头返回 401） |
 | 请求头契约 | 声明必填/可选请求头，参与校验、占位符与 OpenAPI 契约 |
 | 响应头定制 | 响应头值支持占位符，可回显租户号、链路 ID、时间戳等 |
@@ -25,7 +25,7 @@
 | 端点访问控制 | 端点可配令牌（Header/Query/Cookie）、Basic Auth、IP 白名单，规则可叠加，在参数解析前拦截 |
 | 有状态 CRUD | 接口可挂内存 store，支持 list/get/create/update/delete，响应里用 `${store.*}` 引用 |
 | 代理透传 | 配置 `type: proxy` 把请求转发到上游，回写状态码、Content-Type 与关键响应头 |
-| 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；支持 `${spel: ...}` 做条件与运算；请求头未传在 JSON 里输出 null |
+| 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${xml.CallInterface.InterfaceCode}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；支持 `${spel: ...}` 做条件与运算；请求头未传在 JSON 里输出 null |
 | 假数据 | `${fake:name}` `${fake:phone}` `${fake:id-card}` `${fake:date:-7}`，生成姓名、手机号、18 位身份证与相对日期 |
 | multipart 上传 | 解析字段与文件，字段进 `form.*`，文件用 `${file.<name>.filename|size|content-type|base64|text}` |
 | 多值查询参数 | 同名 `?tag=a&tag=b` 支持 `${query.tag[1]}` 与 `${query.tag[*]}`，原 `${query.tag}` 仍取第一个 |

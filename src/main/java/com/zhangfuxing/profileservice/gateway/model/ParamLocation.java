@@ -23,6 +23,12 @@ public enum ParamLocation {
     /** application/x-www-form-urlencoded 表单字段。 */
     FORM,
 
+    /**
+     * XML 请求体中的元素，支持 {@code a.b.c} 与 {@code /a/b/c} 两种写法。
+     * SOAP 信封会自动下钻到 {@code Envelope/Body} 下的业务元素，因此直接写字段名即可。
+     */
+    XML,
+
     /** 原始请求体（字符串）。 */
     BODY
 }

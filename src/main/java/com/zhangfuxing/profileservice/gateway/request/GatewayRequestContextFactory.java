@@ -79,6 +79,19 @@ public class GatewayRequestContextFactory {
             }
         }
 
+        Map<String, Object> xmlRoot = null;
+        if (isXml(mediaType) && rawBody != null && rawBody.length > 0) {
+            try {
+                xmlRoot = XmlBodyParser.parse(rawBody);
+            } catch (IllegalArgumentException ex) {
+                // 只有声明了 in: XML 参数的端点才把解析失败当错误，proxy/回显类端点保持原样透传
+                if (declaresXmlParam(endpoint)) {
+                    throw new GatewayException(400, "INVALID_XML_BODY",
+                            "请求体不是合法 XML: " + ex.getMessage());
+                }
+            }
+        }
+
         if (!streamingUpload
                 && endpoint.getRequest().isBodyRequired()
                 && (rawBody == null || rawBody.length == 0)
@@ -101,7 +114,14 @@ public class GatewayRequestContextFactory {
                 rawBody,
                 charset.name(),
                 json,
+                xmlRoot,
                 traceId);
+    }
+
+    private boolean declaresXmlParam(EndpointDefinition endpoint) {
+        return endpoint.getRequest().getParams().stream()
+                .anyMatch(param -> param != null
+                        && param.getIn() == com.zhangfuxing.profileservice.gateway.model.ParamLocation.XML);
     }
 
     private MultipartData parseMultipart(HttpServletRequest request, Charset requestCharset) {
@@ -190,6 +210,14 @@ public class GatewayRequestContextFactory {
     private boolean isJson(MediaType mediaType) {
         return mediaType != null && (MediaType.APPLICATION_JSON.isCompatibleWith(mediaType)
                 || mediaType.getSubtype().endsWith("+json"));
+    }
+
+    /** XML 族：text/xml、application/xml 以及 application/soap+xml 这类 +xml 子类型。 */
+    private boolean isXml(MediaType mediaType) {
+        return mediaType != null && (MediaType.TEXT_XML.isCompatibleWith(mediaType)
+                || MediaType.APPLICATION_XML.isCompatibleWith(mediaType)
+                || mediaType.getSubtype().endsWith("+xml")
+                || "xml".equals(mediaType.getSubtype()));
     }
 
     private MediaType parseMediaType(String value) {

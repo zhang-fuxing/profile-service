@@ -50,6 +50,7 @@ public class SpelEvaluator {
             evaluation.setVariable("cookies", resolvedValues(ParamLocation.COOKIE, context.cookies(), context));
             evaluation.setVariable("form", resolvedValues(ParamLocation.FORM, context.form(), context));
             evaluation.setVariable("json", jsonPayload(context));
+            evaluation.setVariable("xml", context.xmlRoot());
             evaluation.setVariable("body", context.rawBodyText());
             evaluation.setVariable("store", context.storeValues());
             evaluation.setVariable("traceId", context.traceId());

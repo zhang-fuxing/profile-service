@@ -50,7 +50,7 @@ public class ConfigValidator {
             Set.of("list", "get", "create", "update", "delete");
 
     private static final Set<String> CONDITION_SOURCES =
-            Set.of("header", "query", "path", "cookie", "form", "json", "body");
+            Set.of("header", "query", "path", "cookie", "form", "json", "xml", "body");
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]*)}");
 

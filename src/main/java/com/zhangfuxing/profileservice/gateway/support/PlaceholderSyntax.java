@@ -16,6 +16,7 @@ public final class PlaceholderSyntax {
     public static final String COOKIE = "cookie.";
     public static final String FORM = "form.";
     public static final String JSON = "json.";
+    public static final String XML = "xml.";
     public static final String FILE = "file.";
     public static final String ENDPOINT = "endpoint.";
 
@@ -40,7 +41,7 @@ public final class PlaceholderSyntax {
 
     /** 点号命名空间（不含点），用于校验器识别 {@code 前缀.字段} 形式。 */
     public static final Set<String> NAMESPACES = Set.of(
-            "params", "query", "path", "store", "header", "cookie", "form", "json", "file", "endpoint");
+            "params", "query", "path", "store", "header", "cookie", "form", "json", "xml", "file", "endpoint");
 
     /** 无参数内置函数名，新增时必须同时登记到解析器与配置校验器。 */
     public static final Set<String> BUILTINS = Set.of(
