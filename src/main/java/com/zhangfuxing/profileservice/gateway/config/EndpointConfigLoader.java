@@ -1,5 +1,6 @@
 package com.zhangfuxing.profileservice.gateway.config;
 
+import com.zhangfuxing.profileservice.gateway.model.DatasourceDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointFile;
 import org.slf4j.Logger;
@@ -59,9 +60,13 @@ public class EndpointConfigLoader {
      */
     public LoadResult load() {
         List<EndpointDefinition> endpoints = new ArrayList<>();
+        List<DatasourceDefinition> datasources = new ArrayList<>();
         List<String> sources = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         Map<String, String> endpointSources = new LinkedHashMap<>();
+
+        datasources.addAll(resolveDatasources(properties.getDatasources(),
+                "application.yml#gateway.datasources", warnings));
 
         if (properties.getEndpoints() != null && !properties.getEndpoints().isEmpty()) {
             endpoints.addAll(properties.getEndpoints());
@@ -87,18 +92,18 @@ public class EndpointConfigLoader {
             }
             Arrays.sort(resources, Comparator.comparing(EndpointConfigLoader::safeName));
             for (Resource resource : resources) {
-                parseResource(resource, endpoints, sources, warnings, endpointSources);
+                parseResource(resource, endpoints, datasources, sources, warnings, endpointSources);
             }
         }
 
         this.lastFingerprint = computeFingerprint();
-        return new LoadResult(endpoints, sources, warnings, lastFingerprint, endpointSources);
+        return new LoadResult(endpoints, sources, warnings, lastFingerprint, endpointSources, datasources);
     }
 
     /**
      * 解析一段接口 YAML 文本，不落盘、不加载到注册表。供管理台编辑后的校验使用。
      */
-    public List<EndpointDefinition> parseContent(String content, String sourceName) {
+    public EndpointFile parseContent(String content, String sourceName) {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("接口配置文件为空: " + sourceName);
         }
@@ -110,7 +115,43 @@ public class EndpointConfigLoader {
             throw new IllegalArgumentException("顶层必须是对象，并使用 endpoints 列表，例如：\nendpoints:\n  - id: demo");
         }
         EndpointFile file = yamlMapper.convertValue(root, EndpointFile.class);
-        return file.getEndpoints();
+        List<String> warnings = new ArrayList<>();
+        file.setDatasources(resolveDatasources(file.getDatasources(), sourceName, warnings));
+        return file;
+    }
+
+    /**
+     * 解析数据源里的环境占位符 {@code ${KEY:默认值}}。
+     * 只在这里解析一次：连接串属于部署期配置，不能被请求参数影响。
+     * 占位符无法解析时保留原文并给出告警，具体连接失败会在第一次查询时暴露。
+     */
+    private List<DatasourceDefinition> resolveDatasources(List<DatasourceDefinition> definitions,
+                                                          String source,
+                                                          List<String> warnings) {
+        if (definitions == null || definitions.isEmpty()) {
+            return new ArrayList<>();
+        }
+        org.springframework.core.env.Environment environment = applicationContext.getEnvironment();
+        List<DatasourceDefinition> resolved = new ArrayList<>();
+        for (DatasourceDefinition definition : definitions) {
+            if (definition == null) {
+                warnings.add(source + ": 存在空的数据源定义");
+                continue;
+            }
+            definition.setUrl(environment.resolvePlaceholders(definition.getUrl() == null ? "" : definition.getUrl()));
+            definition.setUsername(resolveOptional(environment, definition.getUsername()));
+            definition.setPassword(resolveOptional(environment, definition.getPassword()));
+            if (definition.getUrl().contains("${")) {
+                warnings.add(source + ": 数据源 " + definition.getName()
+                        + " 的 url 仍有未解析的占位符，请检查环境变量");
+            }
+            resolved.add(definition);
+        }
+        return resolved;
+    }
+
+    private String resolveOptional(org.springframework.core.env.Environment environment, String value) {
+        return value == null ? null : environment.resolvePlaceholders(value);
     }
 
     /**
@@ -122,6 +163,7 @@ public class EndpointConfigLoader {
 
     private void parseResource(Resource resource,
                                List<EndpointDefinition> endpoints,
+                               List<DatasourceDefinition> datasources,
                                List<String> sources,
                                List<String> warnings,
                                Map<String, String> endpointSources) {
@@ -136,12 +178,15 @@ public class EndpointConfigLoader {
                 throw new IllegalStateException("顶层必须是对象，并使用 endpoints 列表，例如：\nendpoints:\n  - id: demo");
             }
             EndpointFile file = yamlMapper.convertValue(root, EndpointFile.class);
+            file.setDatasources(resolveDatasources(file.getDatasources(), name, warnings));
             endpoints.addAll(file.getEndpoints());
+            datasources.addAll(file.getDatasources());
             for (EndpointDefinition endpoint : file.getEndpoints()) {
                 rememberSource(endpointSources, endpoint, name);
             }
             sources.add(name);
-            log.debug("loaded {} endpoints from {}", file.getEndpoints().size(), name);
+            log.debug("loaded {} endpoints and {} datasources from {}",
+                    file.getEndpoints().size(), file.getDatasources().size(), name);
         } catch (IOException ex) {
             throw new IllegalStateException("读取接口配置文件失败: " + name, ex);
         } catch (IllegalArgumentException ex) {
@@ -201,11 +246,13 @@ public class EndpointConfigLoader {
      * @param warnings  非致命问题，例如文件不存在
      * @param fingerprint 配置指纹
      * @param endpointSources 接口 id → 来源文件名（内联配置为 application.yml#gateway.endpoints）
+     * @param datasources 合并后的数据源声明（application.yml 在前，文件按文件名顺序）
      */
     public record LoadResult(List<EndpointDefinition> endpoints,
                              List<String> sources,
                              List<String> warnings,
                              String fingerprint,
-                             Map<String, String> endpointSources) {
+                             Map<String, String> endpointSources,
+                             List<DatasourceDefinition> datasources) {
     }
 }

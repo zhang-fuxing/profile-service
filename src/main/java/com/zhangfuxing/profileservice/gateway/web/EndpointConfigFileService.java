@@ -90,7 +90,9 @@ public class EndpointConfigFileService {
     public ValidationResult validate(String name, String content) {
         find(name);
         try {
-            List<EndpointDefinition> parsed = loader.parseContent(content, name);
+            com.zhangfuxing.profileservice.gateway.model.EndpointFile parsedFile =
+                    loader.parseContent(content, name);
+            List<EndpointDefinition> parsed = parsedFile.getEndpoints();
             List<EndpointDefinition> combined = new ArrayList<>();
             GatewayRegistry.Snapshot snapshot = registry.snapshot();
             for (EndpointDefinition endpoint : snapshot.endpoints()) {
@@ -99,7 +101,18 @@ public class EndpointConfigFileService {
                 }
             }
             combined.addAll(parsed);
-            List<String> errors = validator.validate(combined);
+            // 本文件新声明的数据源覆盖同名旧声明，这样「改 URL 再保存」能通过校验。
+            List<com.zhangfuxing.profileservice.gateway.model.DatasourceDefinition> datasources =
+                    new ArrayList<>(snapshot.datasources());
+            for (com.zhangfuxing.profileservice.gateway.model.DatasourceDefinition datasource
+                    : parsedFile.getDatasources()) {
+                String datasourceName = datasource == null ? null : datasource.getName();
+                datasources.removeIf(existing -> existing != null
+                        && existing.getName() != null
+                        && existing.getName().equals(datasourceName));
+                datasources.add(datasource);
+            }
+            List<String> errors = validator.validate(combined, datasources);
             List<String> ids = new ArrayList<>();
             for (EndpointDefinition endpoint : parsed) {
                 if (endpoint != null && endpoint.getId() != null) {

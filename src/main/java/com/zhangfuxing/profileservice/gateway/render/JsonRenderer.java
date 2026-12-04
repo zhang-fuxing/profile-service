@@ -19,10 +19,15 @@ public class JsonRenderer implements BodyRenderer {
 
     private final PlaceholderResolver placeholderResolver;
 
+    private final TemplateRenderer templateRenderer;
+
     private final ObjectMapper objectMapper;
 
-    public JsonRenderer(PlaceholderResolver placeholderResolver, ObjectMapper objectMapper) {
+    public JsonRenderer(PlaceholderResolver placeholderResolver,
+                        TemplateRenderer templateRenderer,
+                        ObjectMapper objectMapper) {
         this.placeholderResolver = placeholderResolver;
+        this.templateRenderer = templateRenderer;
         this.objectMapper = objectMapper;
     }
 
@@ -50,7 +55,7 @@ public class JsonRenderer implements BodyRenderer {
                         "JSON 响应序列化失败: " + ex.getMessage(), ex);
             }
         } else {
-            text = placeholderResolver.render(definition.getBody(), context);
+            text = templateRenderer.render(definition, context);
         }
         if (text == null || text.isBlank()) {
             text = "{}";

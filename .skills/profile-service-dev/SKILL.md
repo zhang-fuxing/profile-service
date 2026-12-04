@@ -58,6 +58,8 @@ Pop-Location
 | 目录共享 | `DirectoryDefinition`、`render/DirectoryRenderer`、`render/DirectoryAuthService`、`templates/gateway/directory.html`、`directory-login.html` |
 | 目录写操作 | `DirectoryRenderer.handleWrite`（上传/新建目录） + `static/gateway/directory.js`；大文件走 `DirectoryUploadRequest` + `storeStreamedFile` 流式落盘 |
 | 访问控制 | `AccessDefinition`、`core/EndpointAccessGuard` |
+| 数据源/查询 | `db/DatasourceRegistry`（Hikari 池，reload 时按签名复用）、`db/QueryExecutor`（JDBC + `#{}` 绑定 + 行数/超时限制）、`db/SqlGuards`（只读 SQL 校验与占位符转换） |
+| 结果集模板 | `render/FreemarkerTemplateEngine`、`render/TemplateRenderer`（按 `response.template` 分派） |
 | 配置历史/导入 | `EndpointConfigFileService`、`admin/SpecImporter` |
 | 录制/回放/断言 | `RequestRecorder`、`RequestArchive`、`admin/RequestReplayService`、`admin/ResponseAssertionEvaluator` |
 
@@ -65,7 +67,7 @@ Pop-Location
 
 1. `GatewayHandlerMapping` 匹配路径、方法、Content-Type、Accept。
 2. `GatewayHandlerAdapter` 创建响应捕获 → `GatewayEndpointExecutor.execute`。
-3. Executor：接口开关 → `EndpointAccessGuard` → `GatewayRequestContextFactory` → `GatewayParamResolver` → `ScenarioSelector` → store → 写状态/头 → `BodyRenderer`。
+3. Executor：接口开关 → `EndpointAccessGuard` → `GatewayRequestContextFactory` → `GatewayParamResolver` →（有 `datasource` 时 `QueryExecutor`，结果进 `context.resultSetValues()`）→ `ScenarioSelector` → store → 写状态/头 → `BodyRenderer`。
 4. 异常统一由 `GatewayErrorWriter` 输出 `{code,message,status,path,traceId,timestamp}`。
 5. `RequestRecorder` 记录请求；记录页可重放，重放时按端点 `assertions` 校验。
 
@@ -142,6 +144,18 @@ endpoints:
 - 令牌可来自 Header（默认 `X-Access-Token`）、Query、Cookie；Basic 必须成对配置。
 - IP 取 `request.getRemoteAddr()`，不信任 `X-Forwarded-For`；支持精确 IP 与 `*` 通配。
 - 失败返回 401/403，Basic 场景带 `WWW-Authenticate`；校验在参数解析之前。
+
+## 数据源要点
+
+- 池配置在 `db/DatasourceRegistry`：`initializationFailTimeout=-1` 是有意的——数据库晚于服务启动时网关仍要能起，连通性问题留到第一次查询（502 `QUERY_FAILED`）。`connectivity-check-on-startup: true` 才在启动时探一次。
+- **不要在 Hikari 上设 `readOnly`**：SQLite 驱动不支持 `setReadOnly`，Hikari 会判连接无效并重试到 `connectionTimeout`（表现为 `total=0` 且 3 秒超时）。只读改为执行期 `connection.setReadOnly(true)` + 忽略不支持异常，主防线是 `SqlGuards` 的静态检查。
+- `#{name}` 不能直接进 `prepareStatement`：必须经 `SqlGuards.prepare` 转成 `?` 并按顺序绑定。请求值永不拼进 SQL 文本，`sql` 里出现 `${...}` 直接校验失败。
+- 结果列名用 `TreeMap(CASE_INSENSITIVE_ORDER)`：Oracle/金仓返回大写列名时，模板里写 `${row.username}` 也能取到。
+- 热加载按 `DatasourceDefinition.signature()` 复用池，只有 url/驱动/账号/池参数变化才重建；配置里删掉的数据源会 close。
+- 行数上限用 `setMaxRows(maxRows + 1)` 再判断截断，别直接 `setMaxRows(maxRows)`，否则无法区分「刚好满」和「被截断」。
+- FreeMarker 配置里 `numberFormat=computer`、`booleanFormat=true,false` 是硬要求：默认格式会把 1000 输出成 `1,000`、布尔直接插值报错，拼出来的 JSON 就废了。
+- `template: freemarker` 与 `${}` 占位符是两条互斥路径：FreeMarker 模板里写 `r.age!"0"`，不要写 `${x:-默认值}`；校验器对这类 body 跳过占位符检查，改做 `Template.check` 编译。
+- 测试用 SQLite 文件库，`@BeforeEach` 里 **drop/create 而不是删库文件**：池里的连接指向同一 inode，删文件会让新连接和旧表对不上。内存库（`jdbc:sqlite::memory:`）在连接池下每个连接各一份，不可用。
 
 ## 管理台约定
 

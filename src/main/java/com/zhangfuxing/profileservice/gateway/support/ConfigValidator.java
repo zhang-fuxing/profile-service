@@ -4,6 +4,7 @@ import com.zhangfuxing.profileservice.gateway.config.GatewayProperties;
 import com.zhangfuxing.profileservice.gateway.model.AccessDefinition;
 import com.zhangfuxing.profileservice.gateway.model.AssertionDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ConditionDefinition;
+import com.zhangfuxing.profileservice.gateway.model.DatasourceDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryAuthDefinition;
 import com.zhangfuxing.profileservice.gateway.model.DirectoryDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
@@ -58,14 +59,32 @@ public class ConfigValidator {
 
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{([^/}:]+)(?::[^/}]+)?}");
 
+    /** 模板引擎取值，spel 为默认，freemarker 用于结果集循环。 */
+    private static final Set<String> TEMPLATE_ENGINES = Set.of("spel", "freemarker");
+
+    /** 只用于编译校验 FreeMarker 模板语法，不做渲染。 */
+    private static final freemarker.template.Configuration FREEMARKER_CHECK = createFreemarkerCheck();
+
     private final GatewayProperties properties;
 
     public ConfigValidator(GatewayProperties properties) {
         this.properties = properties;
     }
 
+    /** 兼容旧调用：数据源只认 application.yml 里声明的。 */
     public List<String> validate(List<EndpointDefinition> endpoints) {
+        return validate(endpoints, properties.getDatasources());
+    }
+
+    /**
+     * 全量校验：接口 + 数据源。
+     *
+     * @param endpoints   接口定义
+     * @param datasources 合并后的数据源声明（application.yml + 各接口文件）
+     */
+    public List<String> validate(List<EndpointDefinition> endpoints, List<DatasourceDefinition> datasources) {
         List<String> errors = new ArrayList<>();
+        Set<String> declaredDatasources = validateDatasources(datasources, errors);
         if (endpoints == null || endpoints.isEmpty()) {
             return errors;
         }
@@ -74,16 +93,61 @@ public class ConfigValidator {
         Map<String, Set<String>> pathMethods = new HashMap<>();
 
         for (EndpointDefinition endpoint : endpoints) {
-            validateEndpoint(endpoint, errors, byId, pathOwner, pathMethods);
+            validateEndpoint(endpoint, errors, byId, pathOwner, pathMethods, declaredDatasources);
         }
         return errors;
+    }
+
+    /**
+     * 数据源声明校验：名称必填且唯一、url 必填、驱动类可加载。
+     *
+     * @return 已声明的数据源名集合
+     */
+    private Set<String> validateDatasources(List<DatasourceDefinition> datasources, List<String> errors) {
+        Set<String> names = new HashSet<>();
+        if (datasources == null) {
+            return names;
+        }
+        for (DatasourceDefinition datasource : datasources) {
+            if (datasource == null) {
+                errors.add("存在空的数据源定义");
+                continue;
+            }
+            if (isBlank(datasource.getName())) {
+                errors.add("数据源缺少 name（url=" + datasource.getUrl() + "）");
+                continue;
+            }
+            String name = datasource.getName().trim();
+            if (!names.add(name)) {
+                errors.add("数据源名称重复: " + name);
+            }
+            if (isBlank(datasource.getUrl())) {
+                errors.add(name + ": 数据源缺少 url");
+            }
+            String driver = datasource.getDriverClassName();
+            if (!isBlank(driver)) {
+                try {
+                    Class.forName(driver.trim());
+                } catch (ClassNotFoundException ex) {
+                    errors.add(name + ": 驱动类不存在 " + driver
+                            + "，请把对应 JDBC 驱动加入依赖（内置 SQLite / PostgreSQL / MySQL）");
+                }
+            }
+            for (String key : datasource.getHikari().keySet()) {
+                if (isBlank(key)) {
+                    errors.add(name + ": hikari 池参数存在空键名");
+                }
+            }
+        }
+        return names;
     }
 
     private void validateEndpoint(EndpointDefinition endpoint,
                                   List<String> errors,
                                   Map<String, EndpointDefinition> byId,
                                   Map<String, String> pathOwner,
-                                  Map<String, Set<String>> pathMethods) {
+                                  Map<String, Set<String>> pathMethods,
+                                  Set<String> declaredDatasources) {
         if (endpoint == null) {
             errors.add("存在空的接口定义");
             return;
@@ -210,6 +274,38 @@ public class ConfigValidator {
                 errors.add(id + ": required-headers 中存在空值");
             }
             knownNames.add(header.trim());
+        }
+
+        // 数据源查询：datasource 与 sql 必须成对出现，SQL 只读、参数必须已声明。
+        // 必须放在 response 校验之前，这样 rows / row / count 才算「已知占位符」。
+        String datasourceName = isBlank(endpoint.getDatasource()) ? null : endpoint.getDatasource().trim();
+        String sql = endpoint.effectiveSql();
+        if ((datasourceName == null) != (sql == null)) {
+            errors.add(id + ": datasource 与 sql 必须同时配置，只配其中一项无法执行查询");
+        }
+        if (datasourceName != null) {
+            if (!declaredDatasources.contains(datasourceName)) {
+                errors.add(id + ": 引用了未声明的数据源 " + datasourceName
+                        + "，已声明: " + (declaredDatasources.isEmpty() ? "无" : declaredDatasources));
+            }
+            String sqlProblem = com.zhangfuxing.profileservice.gateway.db.SqlGuards.check(sql);
+            if (sqlProblem != null) {
+                errors.add(id + ": " + sqlProblem);
+            } else {
+                for (String bind : com.zhangfuxing.profileservice.gateway.db.SqlGuards.bindNames(sql)) {
+                    if (!knownNames.contains(bind)) {
+                        errors.add(id + ": SQL 绑定参数 #{" + bind + "} 未在 request.params 中声明");
+                    }
+                }
+            }
+            // 声明了查询后，rows / row / count / truncated 可直接在模板里引用。
+            knownNames.addAll(PlaceholderSyntax.QUERY_VARIABLES);
+        }
+        if (endpoint.getMaxRows() < 0) {
+            errors.add(id + ": max-rows 不能为负数");
+        }
+        if (endpoint.getQueryTimeoutSeconds() < 0) {
+            errors.add(id + ": query-timeout-seconds 不能为负数");
         }
 
         validateResponse(endpoint.getResponse(), id + ": response", path, methods, knownNames, errors);
@@ -461,8 +557,63 @@ public class ConfigValidator {
             validateStore(response.getStore(), label + ".store", errors);
         }
 
-        checkPlaceholders(response.getBody(), label + ".body", knownNames, errors);
+        validateTemplate(response, label, knownNames, errors);
         checkPlaceholders(response.getLocation(), label + ".location", knownNames, errors);
+    }
+
+    /**
+     * 模板引擎校验：spel 走原有占位符检查，freemarker 只做语法编译检查。
+     * 两条路径不交叉——FreeMarker 模板里的 {@code <#list>} 不是占位符，不能被当成未知变量报错。
+     */
+    private void validateTemplate(ResponseDefinition response,
+                                  String where,
+                                  Set<String> knownNames,
+                                  List<String> errors) {
+        String engine = response.effectiveTemplate();
+        if (!TEMPLATE_ENGINES.contains(engine)) {
+            errors.add(where + ": 不支持的模板引擎 " + response.getTemplate() + "，可选 " + TEMPLATE_ENGINES);
+            return;
+        }
+        if (response.usesFreemarker()) {
+            if (isBlank(response.getBody())) {
+                errors.add(where + ": template=freemarker 需要配置 body");
+                return;
+            }
+            if (response.getJson() != null || response.getXml() != null) {
+                errors.add(where + ": template=freemarker 时内容要写在 body 里，"
+                        + "结构化 json/xml 不参与 FreeMarker 渲染");
+            }
+            String syntaxError = checkFreemarker(response.getBody());
+            if (syntaxError != null) {
+                errors.add(where + ".body: FreeMarker 模板语法错误 " + syntaxError);
+            }
+            return;
+        }
+        checkPlaceholders(response.getBody(), where + ".body", knownNames, errors);
+    }
+
+    /** 编译一遍模板只校验语法，不渲染、不需要数据模型。 */
+    private String checkFreemarker(String template) {
+        try {
+            new freemarker.template.Template("check", new java.io.StringReader(template), FREEMARKER_CHECK);
+            return null;
+        } catch (Exception ex) {
+            return ex.getMessage();
+        }
+    }
+
+    /** 语法检查专用的 FreeMarker 配置：与运行期保持一致的关键开关，避免「校验通过但运行报错」。 */
+    private static freemarker.template.Configuration createFreemarkerCheck() {
+        freemarker.template.Configuration configuration =
+                new freemarker.template.Configuration(freemarker.template.Configuration.VERSION_2_3_34);
+        configuration.setDefaultEncoding("UTF-8");
+        configuration.setNumberFormat("computer");
+        configuration.setBooleanFormat("true,false");
+        configuration.setClassicCompatible(true);
+        configuration.setTemplateExceptionHandler(
+                freemarker.template.TemplateExceptionHandler.RETHROW_HANDLER);
+        configuration.setLogTemplateExceptions(false);
+        return configuration;
     }
 
     private void validateStore(StoreDefinition store, String where, List<String> errors) {

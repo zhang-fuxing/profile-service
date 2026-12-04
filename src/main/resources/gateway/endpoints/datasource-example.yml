@@ -1,0 +1,80 @@
+version: "1.0"
+
+# 数据源示例：把静态 mock 升级成「能连库出真实数据」的接口。
+#
+# 启用方式（默认 application.yml 只加载 file:./endpoints/*.yml）：
+#   gateway.endpoint-files: classpath:gateway/endpoints/datasource-example.yml
+# 或把它复制到 ./endpoints/ 下。
+#
+# 数据源也可以写在 application.yml 的 gateway.datasources 里（连接串属于环境配置时更合适），
+# 两处合并，同名冲突会直接报错。
+
+datasources:
+  # SQLite：适合本地联调，文件不存在会自动创建
+  - name: SQLITE_DB
+    url: jdbc:sqlite:${FILE_DB:./db/commons.db}
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 4
+  # PostgreSQL：连接参数走环境变量，没配时用默认值
+  - name: POSTGRESQL
+    url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:5432}/${DB_NAME:commons}
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+
+endpoints:
+  # FreeMarker 循环：把查询结果按行拼成 JSON 数组
+  # 前置条件：库里已有 userinfo(username, age) 表
+  - id: commons-query
+    path: /api/v1/commons
+    methods: [GET]
+    description: 按用户名模糊查询（数据源示例）
+    tags: [datasource]
+    datasource: SQLITE_DB
+    # 只允许单条 select / with；#{} 走预编译绑定，参数必须已在 request.params 声明
+    sql: |
+      select username, age from userinfo
+      where (#{name} is null or username like '%' || #{name} || '%')
+      order by username
+    max-rows: 200
+    query-timeout-seconds: 5
+    request:
+      params:
+        - name: name
+          in: QUERY
+          required: false
+          description: 用户名关键字
+    response:
+      type: json
+      template: freemarker
+      body: |
+        {
+          "status": 200,
+          "count": ${count?c},
+          "data": [
+        <#list rows as r>
+            {"username": "${r.username?json_string}", "age": ${r.age?c}}<#sep>,</#sep>
+        </#list>
+          ]
+        }
+
+  # 结构化 json 直接引用结果集：不需要循环时更省事
+  - id: commons-raw
+    path: /api/v1/commons/raw
+    methods: [GET]
+    description: 原样返回查询结果
+    tags: [datasource]
+    datasource: SQLITE_DB
+    sql: |
+      select username, age from userinfo order by age desc
+    max-rows: 50
+    response:
+      type: json
+      json:
+        total: "${count}"
+        truncated: "${truncated}"
+        data: "${rows}"

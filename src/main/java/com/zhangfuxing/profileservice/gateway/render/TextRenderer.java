@@ -2,7 +2,6 @@ package com.zhangfuxing.profileservice.gateway.render;
 
 import com.zhangfuxing.profileservice.gateway.model.ResponseDefinition;
 import com.zhangfuxing.profileservice.gateway.request.GatewayRequestContext;
-import com.zhangfuxing.profileservice.gateway.request.PlaceholderResolver;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.stereotype.Component;
 
@@ -14,10 +13,10 @@ import java.io.IOException;
 @Component
 public class TextRenderer implements BodyRenderer {
 
-    private final PlaceholderResolver placeholderResolver;
+    private final TemplateRenderer templateRenderer;
 
-    public TextRenderer(PlaceholderResolver placeholderResolver) {
-        this.placeholderResolver = placeholderResolver;
+    public TextRenderer(TemplateRenderer templateRenderer) {
+        this.templateRenderer = templateRenderer;
     }
 
     @Override
@@ -34,7 +33,7 @@ public class TextRenderer implements BodyRenderer {
     public void render(ResponseDefinition definition,
                        GatewayRequestContext context,
                        HttpServletResponse response) throws IOException {
-        String text = placeholderResolver.render(definition.getBody(), context);
+        String text = templateRenderer.render(definition, context);
         response.getWriter().write(text == null ? "" : text);
     }
 }

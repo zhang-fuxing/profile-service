@@ -1,5 +1,6 @@
 package com.zhangfuxing.profileservice.gateway.config;
 
+import com.zhangfuxing.profileservice.gateway.model.DatasourceDefinition;
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -32,6 +33,15 @@ public class GatewayProperties {
 
     /** 直接写在 application.yml 里的接口（少量接口时更方便）。 */
     private List<EndpointDefinition> endpoints = new ArrayList<>();
+
+    /**
+     * 写在 application.yml 里的数据源（连接串、账号这类环境相关配置）。
+     * 与接口文件顶层的 {@code datasources} 合并，同名视为冲突。
+     */
+    private List<DatasourceDefinition> datasources = new ArrayList<>();
+
+    /** 数据源查询的全局默认值，端点可逐项覆盖。 */
+    private QueryDefaults datasourceDefaults = new QueryDefaults();
 
     /** 配置校验失败时是否阻止启动，默认 true。 */
     private boolean failFast = true;
@@ -100,6 +110,22 @@ public class GatewayProperties {
 
     public void setEndpoints(List<EndpointDefinition> endpoints) {
         this.endpoints = endpoints == null ? new ArrayList<>() : endpoints;
+    }
+
+    public List<DatasourceDefinition> getDatasources() {
+        return datasources;
+    }
+
+    public void setDatasources(List<DatasourceDefinition> datasources) {
+        this.datasources = datasources == null ? new ArrayList<>() : datasources;
+    }
+
+    public QueryDefaults getDatasourceDefaults() {
+        return datasourceDefaults;
+    }
+
+    public void setDatasourceDefaults(QueryDefaults datasourceDefaults) {
+        this.datasourceDefaults = datasourceDefaults == null ? new QueryDefaults() : datasourceDefaults;
     }
 
     public boolean isFailFast() {
@@ -180,6 +206,32 @@ public class GatewayProperties {
 
     public void setRecording(Recording recording) {
         this.recording = recording == null ? new Recording() : recording;
+    }
+
+    /** 数据源查询的全局默认值。 */
+    public static class QueryDefaults {
+
+        /** 单次查询最多返回的行数，超出截断，避免一条 SQL 把内存打满。 */
+        private int maxRows = 1000;
+
+        /** 查询超时秒数，超时抛 504 而不是把请求线程一直挂着。 */
+        private int queryTimeoutSeconds = 10;
+
+        public int getMaxRows() {
+            return maxRows;
+        }
+
+        public void setMaxRows(int maxRows) {
+            this.maxRows = maxRows;
+        }
+
+        public int getQueryTimeoutSeconds() {
+            return queryTimeoutSeconds;
+        }
+
+        public void setQueryTimeoutSeconds(int queryTimeoutSeconds) {
+            this.queryTimeoutSeconds = queryTimeoutSeconds;
+        }
     }
 
     /** 故障注入：按概率返回错误，或给所有接口叠加延迟；请求头可临时覆盖。 */

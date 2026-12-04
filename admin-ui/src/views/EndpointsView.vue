@@ -11,6 +11,7 @@ interface EndpointItem {
   methods: string[];
   sourceFile?: string;
   responseType?: string;
+  datasource?: string;
   params?: ParamDef[];
   scenarios?: string[];
   description?: string;
@@ -39,6 +40,11 @@ const busy = ref(false);
 const faultRate = ref(0);
 const faultDelay = ref(0);
 
+/** 数据源数量：接口失败时保持未知，页面显示 -，不影响主列表 */
+const datasourceCount = ref<number | null>(null);
+
+const datasourceTotal = computed(() => datasourceCount.value ?? '-');
+
 const sources = computed(() => {
   const list = new Set<string>();
   endpoints.value.forEach((item) => { if (item.sourceFile) list.add(item.sourceFile); });
@@ -51,7 +57,7 @@ const visible = computed(() => {
     if (sourceFilter.value && item.sourceFile !== sourceFilter.value) return false;
     if (!keyword) return true;
     const haystack = [
-      item.id, item.path, item.description, item.responseType, item.sourceFile,
+      item.id, item.path, item.description, item.responseType, item.sourceFile, item.datasource,
       (item.tags || []).join(' '), (item.methods || []).join(' ')
     ].join(' ').toLowerCase();
     return haystack.includes(keyword);
@@ -64,6 +70,13 @@ async function load(): Promise<void> {
     const data = await api<EndpointsPayload>('/endpoints');
     endpoints.value = data.endpoints || [];
     meta.value = data;
+    // 数据源接口是后加的，老版本后端没有时不阻塞列表
+    try {
+      const pools = await api<{ datasourceCount?: number }>('/datasources');
+      datasourceCount.value = pools.datasourceCount ?? 0;
+    } catch {
+      datasourceCount.value = null;
+    }
     if (data.warnings?.length) {
       showMessage(`配置加载告警：\n${data.warnings.join('\n')}`);
     } else {
@@ -172,6 +185,7 @@ onMounted(() => {
     <div class="card"><div class="label">接口数</div><div class="value">{{ meta?.endpointCount ?? '-' }}</div></div>
     <div class="card"><div class="label">路由数</div><div class="value">{{ meta?.routeCount ?? '-' }}</div></div>
     <div class="card"><div class="label">加载耗时</div><div class="value">{{ meta ? `${meta.loadMillis} ms` : '-' }}</div></div>
+    <div class="card"><div class="label">数据源</div><div class="value">{{ datasourceTotal }}</div></div>
     <div class="card"><div class="label">最近加载</div><div class="value small">{{ formatTime(meta?.loadedAt) }}</div></div>
     <div class="card"><div class="label">配置来源</div><div class="value small">{{ meta?.sources?.length ? meta.sources.join('、') : '-' }}</div></div>
   </section>
@@ -203,6 +217,7 @@ onMounted(() => {
         <th>路径</th>
         <th style="width:180px">接口 id</th>
         <th style="width:160px">来源文件</th>
+        <th style="width:120px">数据源</th>
         <th style="width:80px">响应</th>
         <th style="width:70px">参数</th>
         <th style="width:70px">场景</th>
@@ -224,6 +239,10 @@ onMounted(() => {
           <td class="path">{{ item.path }}</td>
           <td class="mono">{{ item.id }}</td>
           <td class="mono">{{ item.sourceFile || '-' }}</td>
+          <td>
+            <span v-if="item.datasource" class="tag ds">{{ item.datasource }}</span>
+            <span v-else class="muted">-</span>
+          </td>
           <td>{{ item.responseType }}</td>
           <td>{{ item.params?.length || 0 }}</td>
           <td>{{ item.scenarios?.length || 0 }}</td>
@@ -242,7 +261,7 @@ onMounted(() => {
           </td>
         </tr>
         <tr v-if="expanded[item.id]" class="detail">
-          <td colspan="9">
+          <td colspan="10">
             <div class="detail-inner">
               <div>
                 <h4>入参</h4>
@@ -269,6 +288,7 @@ onMounted(() => {
                 <div class="hint">
                   响应类型：{{ item.responseType }} · 延迟：{{ item.delayMs || 0 }}ms ·
                   启用：{{ item.enabled === false ? '否' : '是' }}
+                  <template v-if="item.datasource"> · 数据源：{{ item.datasource }}</template>
                 </div>
               </div>
             </div>

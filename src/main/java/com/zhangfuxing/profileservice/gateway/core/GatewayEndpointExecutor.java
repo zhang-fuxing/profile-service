@@ -2,6 +2,7 @@ package com.zhangfuxing.profileservice.gateway.core;
 
 import com.zhangfuxing.profileservice.gateway.model.EndpointDefinition;
 import com.zhangfuxing.profileservice.gateway.model.ResponseDefinition;
+import com.zhangfuxing.profileservice.gateway.db.QueryExecutor;
 import com.zhangfuxing.profileservice.gateway.render.BodyRenderer;
 import com.zhangfuxing.profileservice.gateway.render.ResponseRendererRegistry;
 import com.zhangfuxing.profileservice.gateway.request.GatewayParamResolver;
@@ -48,6 +49,8 @@ public class GatewayEndpointExecutor {
 
     private final EndpointAccessGuard accessGuard;
 
+    private final QueryExecutor queryExecutor;
+
     public GatewayEndpointExecutor(GatewayRequestContextFactory contextFactory,
                                    GatewayParamResolver paramResolver,
                                    ScenarioSelector scenarioSelector,
@@ -55,7 +58,8 @@ public class GatewayEndpointExecutor {
                                    PlaceholderResolver placeholderResolver,
                                    RuntimeControls runtimeControls,
                                    StateStore stateStore,
-                                   EndpointAccessGuard accessGuard) {
+                                   EndpointAccessGuard accessGuard,
+                                   QueryExecutor queryExecutor) {
         this.contextFactory = contextFactory;
         this.paramResolver = paramResolver;
         this.scenarioSelector = scenarioSelector;
@@ -64,6 +68,7 @@ public class GatewayEndpointExecutor {
         this.runtimeControls = runtimeControls;
         this.stateStore = stateStore;
         this.accessGuard = accessGuard;
+        this.queryExecutor = queryExecutor;
     }
 
     public void execute(RouteMatch match, HttpServletRequest request, HttpServletResponse response)
@@ -78,6 +83,13 @@ public class GatewayEndpointExecutor {
 
         GatewayRequestContext context = contextFactory.create(endpoint, request, match.pathVariables());
         paramResolver.resolve(context);
+
+        // 数据源查询在参数解析之后、场景选择之前：绑定的参数已经过校验与类型转换，
+        // 结果放进上下文后，响应模板与场景都可以直接引用 rows / row / count。
+        if (endpoint.hasQuery()) {
+            QueryExecutor.QueryResult result = queryExecutor.execute(endpoint, context);
+            context.resultSetValues().putAll(result.asVariables());
+        }
 
         ScenarioSelector.EffectiveResponse effective = scenarioSelector.select(endpoint, context);
         ResponseDefinition definition = effective.response();

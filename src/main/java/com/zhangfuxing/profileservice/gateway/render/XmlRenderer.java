@@ -17,8 +17,11 @@ public class XmlRenderer implements BodyRenderer {
 
     private final PlaceholderResolver placeholderResolver;
 
-    public XmlRenderer(PlaceholderResolver placeholderResolver) {
+    private final TemplateRenderer templateRenderer;
+
+    public XmlRenderer(PlaceholderResolver placeholderResolver, TemplateRenderer templateRenderer) {
         this.placeholderResolver = placeholderResolver;
+        this.templateRenderer = templateRenderer;
     }
 
     @Override
@@ -44,7 +47,7 @@ public class XmlRenderer implements BodyRenderer {
                 throw new GatewayException(500, "INVALID_XML_RESPONSE", ex.getMessage(), ex);
             }
         } else {
-            text = placeholderResolver.render(definition.getBody(), context);
+            text = templateRenderer.render(definition, context);
         }
         if (text == null) {
             text = "";

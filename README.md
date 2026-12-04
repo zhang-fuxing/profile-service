@@ -24,6 +24,8 @@
 | 请求录制 | 环形缓冲记录最近请求（敏感头已脱敏），可配置完整录制并追加落盘为 JSONL，一键生成回放 YAML |
 | 端点访问控制 | 端点可配令牌（Header/Query/Cookie）、Basic Auth、IP 白名单，规则可叠加，在参数解析前拦截 |
 | 有状态 CRUD | 接口可挂内存 store，支持 list/get/create/update/delete，响应里用 `${store.*}` 引用 |
+| 数据源查询 | 顶层 `datasources` 声明多个 JDBC 数据源（SQLite/PostgreSQL/MySQL 驱动内置），端点写 `datasource` + `sql` 即可查库；参数走 `#{}` 预编译绑定，结果用 `rows`/`row`/`count` 消费 |
+| 结果集模板 | `response.template: freemarker` 时 body 由 FreeMarker 渲染（`<#list rows as r>` 循环、`?json_string` 转义），也可在结构化 `json` 里直接写 `"${rows}"` |
 | 代理透传 | 配置 `type: proxy` 把请求转发到上游，回写状态码、Content-Type 与关键响应头 |
 | 占位符引擎 | `${query.x}` `${header.X-Token}` `${json.user.name}` `${xml.CallInterface.InterfaceCode}` `${now:格式}` `${uuid}` `${random:6}` `:-默认值`；支持 `${spel: ...}` 做条件与运算；请求头未传在 JSON 里输出 null |
 | 假数据 | `${fake:name}` `${fake:phone}` `${fake:id-card}` `${fake:date:-7}`，生成姓名、手机号、18 位身份证与相对日期 |
@@ -198,7 +200,8 @@ npm run build:standalone  # 产物写进 admin-ui/dist，交给 nginx 等静态�
 
 - 全局项：`src/main/resources/application.yml` 的 `gateway.*`
 - 接口定义：`gateway.endpoint-files` 指向的 YAML（默认 `classpath:gateway/endpoints/*.yml`）
-- 字段说明：见 [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md)
+- 数据源：`gateway.datasources`（`application.yml`）或接口文件顶层 `datasources`，端点用 `datasource` + `sql` 引用
+- 字段说明：见 [docs/CONFIG-REFERENCE.md](docs/CONFIG-REFERENCE.md)（数据源见 2.10）
 
 新增一个接口的最小配置：
 

@@ -45,6 +45,9 @@ public final class GatewayRequestContext {
 
     private final Map<String, Object> storeValues = new LinkedHashMap<>();
 
+    /** 数据源查询结果：rows / row / count / truncated；未声明查询时为空。 */
+    private final Map<String, Object> resultSetValues = new LinkedHashMap<>();
+
     public GatewayRequestContext(EndpointDefinition endpoint,
                                  HttpServletRequest request,
                                  Map<String, String> pathVariables,
@@ -145,6 +148,14 @@ public final class GatewayRequestContext {
     /** 有状态 CRUD 的结果：item / items / count。 */
     public Map<String, Object> storeValues() {
         return storeValues;
+    }
+
+    /**
+     * 数据源查询结果：{@code rows}（List&lt;Map&gt;）、{@code row}（首行）、
+     * {@code count}（行数）、{@code truncated}（是否被 max-rows 截断）。
+     */
+    public Map<String, Object> resultSetValues() {
+        return resultSetValues;
     }
 
     /**

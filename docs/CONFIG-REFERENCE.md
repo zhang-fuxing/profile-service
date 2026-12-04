@@ -579,6 +579,113 @@ response:
 
 断言只在「请求记录一键重放」时执行，返回逐项 PASS/FAIL；普通线上请求不额外读取响应体。重放使用服务本机地址，录制时被打码的 `Authorization`/`Cookie` 不会自动带回，安全端点需要重新提供凭证。
 
+### 2.10 `datasources` 与 SQL 查询
+
+接口文件顶层可以声明多个数据源，端点上写 `datasource` + `sql` 即可在返回前执行查询，结果通过 `rows`/`row`/`count` 进入响应模板。
+
+```yaml
+version: "1.0"
+
+datasources:
+  - name: SQLITE_DB
+    url: jdbc:sqlite:${FILE_DB:./db/commons.db}
+    driver-class-name: org.sqlite.JDBC
+  - name: POSTGRESQL
+    url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:5432}/${DB_NAME:commons}
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+
+endpoints:
+  - id: commons-query
+    path: /api/v1/commons
+    methods: [GET]
+    datasource: SQLITE_DB
+    sql: |
+      select username, age from userinfo
+      where (#{name} is null or username like '%' || #{name} || '%')
+      order by username
+    request:
+      params:
+        - name: name
+          in: QUERY
+    response:
+      type: json
+      template: freemarker
+      body: |
+        {
+          "status": 200,
+          "count": ${count?c},
+          "data": [
+        <#list rows as r>
+            {"username": "${r.username?json_string}", "age": ${r.age?c}}<#sep>,</#sep>
+        </#list>
+          ]
+        }
+```
+
+**数据源字段**
+
+| 字段 | 说明 |
+| --- | --- |
+| `name` | 必填，端点用它引用；同名冲突直接报错 |
+| `url` | 必填，支持 `${ENV:默认值}` 环境占位符，只在启动/热加载时解析一次 |
+| `driver-class-name` | 可选；内置 SQLite（`org.sqlite.JDBC`）、PostgreSQL（`org.postgresql.Driver`）、MySQL（`com.mysql.cj.jdbc.Driver`），其他库自行加依赖 |
+| `username` / `password` | 可选 |
+| `read-only` | 默认 true；执行期按连接设置，驱动不支持（如 SQLite）时静默跳过 |
+| `connectivity-check-on-startup` | 默认 false：数据库晚于服务启动也能起 |
+| `hikari.*` | 池参数，白名单：`maximum-pool-size`、`minimum-idle`、`connection-timeout-ms`、`idle-timeout-ms`、`max-lifetime-ms`、`keepalive-time-ms`、`validation-timeout-ms`、`leak-detection-threshold-ms`、`initialization-fail-timeout-ms`、`pool-name`、`connection-test-query`、`auto-commit`，其余键报错 |
+
+数据源也可以写在 `application.yml` 的 `gateway.datasources` 下（连接串属于环境配置时更方便），与接口文件里的声明合并。
+
+**端点字段**
+
+| 字段 | 说明 |
+| --- | --- |
+| `datasource` | 引用数据源名，与 `sql` 必须成对出现 |
+| `sql` | 只允许单条 `select` / `with`；兼容别名 `result-set` |
+| `max-rows` | 单次最多返回行数，超出截断；默认取 `gateway.datasource-defaults.max-rows`（1000） |
+| `query-timeout-seconds` | 查询超时，默认 10 秒，超时返回 502 |
+
+**参数绑定**
+
+- SQL 里写 `#{参数名}`，执行时转成 JDBC 的 `?` 走 `PreparedStatement`，**请求值永远不拼进 SQL 文本**。
+- `#{参数名}` 必须对应 `request.params` 里已声明的入参，否则启动期报错。
+- 禁止在 `sql` 里写 `${...}`：那是字符串拼接，配置校验直接拒绝。
+
+**结果变量**
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `rows` | `List<Map>` | 全部行；列名大小写不敏感 |
+| `row` | `Map` | 首行；无数据时为空 Map |
+| `count` | 数字 | 实际返回行数 |
+| `truncated` | 布尔 | 是否因 `max-rows` 被截断 |
+
+`rows` 也可以直接放进结构化 `json`：`data: "${rows}"` 会原样序列化成数组，适合「查出来直接返回」。
+
+**响应模板引擎**
+
+`response.template` 可选 `spel`（默认）或 `freemarker`。选 `freemarker` 时 `body` 由 FreeMarker 渲染：
+
+- 循环 `<#list rows as r> ... </#list>`，分隔符 `<#sep>,</#sep>`，条件 `<#if>`；
+- 字符串进 JSON 用 `${r.username?json_string}`（自动转义引号/反斜杠），数字用 `${r.age?c}`；
+- 缺失字段渲染为空串（`classic_compatible`），也可写 `${r.age!"0"}`；
+- 数字统一按计算机格式输出（`1000` 而不是 `1,000`），保证拼出的 JSON 合法；
+- 语法在保存配置时就会编译检查，错误定位到模板行号。
+
+FreeMarker 与占位符是两条互不干扰的路径：只有标了 `template: freemarker` 的响应才走 FreeMarker，其余端点行为不变。
+
+**安全与运维**
+
+- 只读：SQL 静态校验（单条 select/with、禁止多语句、禁止 `${}`）+ 连接级 `setReadOnly`（驱动支持时）。
+- 限流：`max-rows` 截断、`query-timeout-seconds` 超时、单列文本超过 64KB 截断。
+- 错误：查询失败返回 502 `QUERY_FAILED`，错误消息截断 300 字符，不回显完整 SQL。
+- 管理端 `GET {admin-path}/datasources` 返回各池的名称、URL、驱动与 active/idle/total 连接数（不含密码）。
+
 ## 3. 占位符
 
 语法 `${表达式}`，支持 `${表达式:-默认值}`。
@@ -613,6 +720,7 @@ response:
 | `file.<name>.<field>` | `${file.avatar.filename}` | multipart 文件：`filename`/`content-type`/`size`/`base64`/`text` |
 | `store.item` / `store.items` / `store.count` | `${store.items}` | 当前 store 操作结果：单条/全部/数量 |
 | `store.item.<field>` | `${store.item.title}` | 单条记录字段 |
+| `rows` / `row` / `count` / `truncated` | `${rows}` / `${row.username}` | 数据源查询结果（见 2.10） |
 | `spel:<expr>` | `${spel: #params['age'] >= 18 ? 'adult' : 'minor'}` | 执行 SpEL 表达式，可做条件、算术、字符串方法与类型引用 |
 | `:-` 默认值 | `${json.nickname:-匿名}` | 解析不到时使用默认值 |
 
@@ -645,6 +753,8 @@ response:
 - `access` 必须至少配置 token、Basic 或 IP 白名单之一；Basic 用户名与密码必须成对出现
 - `assertions` 至少配置一项；`status` 在 100-599，`max-duration-ms` 不能为负数
 - 占位符：括号配对、命名空间合法、未声明参数名报错；`fake:` 只接受 name/phone/id-card/date；`spel:` 表达式可解析
+- 数据源：名称唯一、url 必填、驱动类可加载、池参数键在白名单内；`datasource` 与 `sql` 成对出现、引用的数据源已声明、SQL 单条只读、`#{}` 参数已在 `request.params` 声明
+- `response.template` 只能是 `spel` / `freemarker`；`freemarker` 时 `body` 必填且语法可编译
 - 条件至少有一个判定字段
 
 任何一条失败：`fail-fast=true` 阻止启动；`false` 打印 ERROR 后继续。

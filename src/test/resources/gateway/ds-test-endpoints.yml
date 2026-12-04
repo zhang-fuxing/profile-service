@@ -1,0 +1,65 @@
+version: "1.0"
+
+# 数据源能力测试：SQLite 文件库由 DatasourceIntegrationTest 在每个用例前重建。
+datasources:
+  - name: TEST_SQLITE
+    url: jdbc:sqlite:target/test-db/commons.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 2
+
+endpoints:
+  # FreeMarker 循环：查询全表并按行拼 JSON
+  - id: ds-list
+    path: /test/ds/list
+    methods: [GET]
+    description: 数据源全量查询
+    datasource: TEST_SQLITE
+    sql: |
+      select username, age from userinfo order by username
+    response:
+      type: json
+      template: freemarker
+      body: |
+        {
+          "status": 200,
+          "count": ${count?c},
+          "data": [
+        <#list rows as r>
+            {"username": "${r.username?json_string}", "age": ${r.age?c}}<#sep>,</#sep>
+        </#list>
+          ]
+        }
+
+  # 预编译参数绑定：等价于 where username = ?
+  - id: ds-filter
+    path: /test/ds/filter
+    methods: [GET]
+    request:
+      params:
+        - name: name
+          in: QUERY
+          required: true
+    datasource: TEST_SQLITE
+    sql: |
+      select username, age from userinfo where username = #{name}
+    response:
+      type: json
+      template: freemarker
+      body: |
+        {"count": ${count?c}, "first": "${row.username!""}"}
+
+  # 结构化 json 直接引用结果集：不做模板循环也能用
+  - id: ds-raw
+    path: /test/ds/raw
+    methods: [GET]
+    datasource: TEST_SQLITE
+    max-rows: 1
+    sql: |
+      select username, age from userinfo order by age desc
+    response:
+      type: json
+      json:
+        total: "${count}"
+        truncated: "${truncated}"
+        data: "${rows}"

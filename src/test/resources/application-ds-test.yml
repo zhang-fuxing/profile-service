@@ -1,0 +1,21 @@
+gateway:
+  admin-path: /__gateway
+  admin-enabled: true
+  admin-token: ""
+  endpoint-files:
+    - classpath:gateway/ds-test-endpoints.yml
+  endpoints: []
+  fail-fast: true
+  strict-placeholders: true
+  strict-content-negotiation: true
+  access-log:
+    enabled: false
+  recording:
+    enabled: false
+  datasource-defaults:
+    max-rows: 100
+    query-timeout-seconds: 5
+
+logging:
+  level:
+    com.zhangfuxing.profileservice: WARN

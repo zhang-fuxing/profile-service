@@ -37,16 +37,22 @@ public class GatewayRegistry {
 
     private final GatewayProperties properties;
 
+    private final com.zhangfuxing.profileservice.gateway.db.DatasourceRegistry datasourceRegistry;
+
     private final AtomicReference<Snapshot> snapshotRef = new AtomicReference<>(Snapshot.empty());
 
     private final Instant startedAt = Instant.now();
 
     private ScheduledExecutorService watcher;
 
-    public GatewayRegistry(EndpointConfigLoader loader, ConfigValidator validator, GatewayProperties properties) {
+    public GatewayRegistry(EndpointConfigLoader loader,
+                           ConfigValidator validator,
+                           GatewayProperties properties,
+                           com.zhangfuxing.profileservice.gateway.db.DatasourceRegistry datasourceRegistry) {
         this.loader = loader;
         this.validator = validator;
         this.properties = properties;
+        this.datasourceRegistry = datasourceRegistry;
     }
 
     @PostConstruct
@@ -82,7 +88,7 @@ public class GatewayRegistry {
             log.warn("gateway config warning: {}", warning);
         }
 
-        List<String> errors = validator.validate(result.endpoints());
+        List<String> errors = validator.validate(result.endpoints(), result.datasources());
         if (!errors.isEmpty()) {
             String detail = String.join("\n - ", errors);
             if (properties.isFailFast()) {
@@ -90,6 +96,9 @@ public class GatewayRegistry {
             }
             errors.forEach(error -> log.error("gateway config error: {}", error));
         }
+
+        // 校验通过后再建连接池：坏配置不应该留下半开的池。
+        datasourceRegistry.reconcile(result.datasources());
 
         List<Route> routes = new ArrayList<>();
         for (EndpointDefinition endpoint : result.endpoints()) {
@@ -108,7 +117,8 @@ public class GatewayRegistry {
                 List.copyOf(result.sources()),
                 List.copyOf(result.warnings()),
                 result.fingerprint(),
-                Map.copyOf(result.endpointSources()));
+                Map.copyOf(result.endpointSources()),
+                List.copyOf(result.datasources()));
         snapshotRef.set(snapshot);
 
         if (routes.isEmpty()) {
@@ -155,10 +165,11 @@ public class GatewayRegistry {
                            List<String> sources,
                            List<String> warnings,
                            String fingerprint,
-                           Map<String, String> endpointSources) {
+                           Map<String, String> endpointSources,
+                           List<com.zhangfuxing.profileservice.gateway.model.DatasourceDefinition> datasources) {
 
         public static Snapshot empty() {
-            return new Snapshot(List.of(), List.of(), null, 0, List.of(), List.of(), "", Map.of());
+            return new Snapshot(List.of(), List.of(), null, 0, List.of(), List.of(), "", Map.of(), List.of());
         }
     }
 }

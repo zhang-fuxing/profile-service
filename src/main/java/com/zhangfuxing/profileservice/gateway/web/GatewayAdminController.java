@@ -76,6 +76,8 @@ public class GatewayAdminController {
 
     private final RequestReplayService replayService;
 
+    private final com.zhangfuxing.profileservice.gateway.db.DatasourceRegistry datasourceRegistry;
+
     public GatewayAdminController(AdminAuthService authService,
                                   EndpointConfigFileService configFileService,
                                   GatewayRegistry registry,
@@ -86,7 +88,8 @@ public class GatewayAdminController {
                                   RequestArchive requestArchive,
                                   StateStore stateStore,
                                   SpecImporter specImporter,
-                                  RequestReplayService replayService) {
+                                  RequestReplayService replayService,
+                                  com.zhangfuxing.profileservice.gateway.db.DatasourceRegistry datasourceRegistry) {
         this.authService = authService;
         this.configFileService = configFileService;
         this.registry = registry;
@@ -98,6 +101,7 @@ public class GatewayAdminController {
         this.stateStore = stateStore;
         this.specImporter = specImporter;
         this.replayService = replayService;
+        this.datasourceRegistry = datasourceRegistry;
     }
 
     @GetMapping("/session")
@@ -221,6 +225,19 @@ public class GatewayAdminController {
             items.add(describe(endpoint, snapshot.endpointSources().get(endpoint.getId())));
         }
         result.put("endpoints", items);
+        return result;
+    }
+
+    /**
+     * 数据源列表与连接池状态；返回体不含账号密码，URL 已按需要由前端展示。
+     */
+    @GetMapping("/datasources")
+    public Map<String, Object> datasources() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<com.zhangfuxing.profileservice.gateway.db.DatasourceRegistry.Status> pools =
+                datasourceRegistry.status();
+        result.put("datasourceCount", pools.size());
+        result.put("datasources", pools);
         return result;
     }
 
@@ -459,6 +476,9 @@ public class GatewayAdminController {
         }
         item.put("responseType", endpoint.getResponse().effectiveType());
         item.put("delayMs", endpoint.getDelayMs());
+        if (endpoint.getDatasource() != null && !endpoint.getDatasource().isBlank()) {
+            item.put("datasource", endpoint.getDatasource());
+        }
 
         List<Map<String, Object>> params = new ArrayList<>();
         for (ParamDefinition param : endpoint.getRequest().getParams()) {

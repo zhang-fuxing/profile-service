@@ -179,6 +179,7 @@ public class PlaceholderResolver {
         prefix(PlaceholderSyntax.PATH,
                 (name, context) -> context.effectiveValue(ParamLocation.PATH, name));
         prefix(PlaceholderSyntax.STORE, this::storeValue);
+        prefix(PlaceholderSyntax.ROW, (path, context) -> queryRowValue(path, context));
         prefix(PlaceholderSyntax.HEADER,
                 (name, context) -> context.effectiveValue(ParamLocation.HEADER, name));
         prefix(PlaceholderSyntax.COOKIE,
@@ -225,7 +226,21 @@ public class PlaceholderResolver {
                         expr.substring(resolver.prefix().length()), context);
             }
         }
+        // 数据源查询结果：rows / row / count / truncated 作为裸变量名直接可引用。
+        Map<String, Object> resultSet = context.resultSetValues();
+        if (resultSet.containsKey(expr)) {
+            return resultSet.get(expr);
+        }
         return context.declaredValue(expr);
+    }
+
+    /** {@code ${row.字段}}：取首行的列值，列名大小写不敏感。 */
+    private Object queryRowValue(String column, GatewayRequestContext context) {
+        Object row = context.resultSetValues().get("row");
+        if (row instanceof Map<?, ?> map) {
+            return map.get(column);
+        }
+        return null;
     }
 
     private Object endpointValue(String field, GatewayRequestContext context) {

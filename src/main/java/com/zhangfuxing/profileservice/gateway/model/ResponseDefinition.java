@@ -34,6 +34,12 @@ public class ResponseDefinition {
     /** 字符串模板响应体。 */
     private String body;
 
+    /**
+     * 模板引擎：{@code spel}（默认，走占位符 + SpEL）或 {@code freemarker}。
+     * 选 freemarker 时 {@code body} 由 FreeMarker 渲染，可用 {@code <#list rows as r>} 循环结果集。
+     */
+    private String template = "spel";
+
     /** 结构化 JSON 响应体（对象/数组），字符串值支持占位符。 */
     private Object json;
 
@@ -132,6 +138,24 @@ public class ResponseDefinition {
 
     public void setBody(String body) {
         this.body = body;
+    }
+
+    public String getTemplate() {
+        return template;
+    }
+
+    public void setTemplate(String template) {
+        this.template = template;
+    }
+
+    /** 生效的模板引擎，小写；未配置按 {@code spel} 处理。 */
+    public String effectiveTemplate() {
+        return template == null || template.isBlank() ? "spel" : template.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** 是否使用 FreeMarker 渲染 body。 */
+    public boolean usesFreemarker() {
+        return "freemarker".equals(effectiveTemplate());
     }
 
     public Object getJson() {
