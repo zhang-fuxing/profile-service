@@ -1,4 +1,4 @@
-package com.zhangfuxing.profileservice.transfer;
+package com.zhangfuxing.profileservice.transfermodule;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhangfuxing.profileservice.filetransfer.config.FileStorageProperties;
@@ -22,10 +22,12 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * （见 {@link TransferJpaConfiguration}）与 Web 前缀（见 {@link TransferWebConfiguration}）。</p>
  *
  * <p>包名怎么分的：{@code filetransfer} 是迁进来的传输引擎（原独立工程整包，内部结构未改），
- * {@code transfer} 是本项目的装配层（开关、数据源、JPA、Web 前缀），{@code bridge} 是目录端点的桥。
+ * {@code transfermodule} 是本项目的模块装配层（开关、数据源、JPA、Web 前缀），{@code bridge} 是目录端点的桥。
  * 三者拆开是为了让「哪些代码是引擎、哪些是适配」一眼可分：改引擎逻辑去 {@code filetransfer}，
- * 改开关/装配/桥返回本包。迁入时曾保留上游包名 {@code com.kingshine.filetransfer} 以便同步上游，
- * 上游不再维护后统一到本工程包下。</p>
+ * 改开关/装配去 {@code transfermodule}，改目录端点对接去 {@code bridge}。
+ * 装配层不叫 {@code transfer}：那个名字和引擎的 {@code filetransfer} 只差一个前缀，
+ * 找代码时总要停顿一下；叫 {@code transfermodule} 才和「这是模块的装配边界」对得上。
+ * 迁入时曾保留上游包名 {@code com.kingshine.filetransfer} 以便同步上游，上游不再维护后统一到本工程包下。</p>
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "modules.transfer", name = "enabled", havingValue = "true")

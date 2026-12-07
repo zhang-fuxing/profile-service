@@ -1,4 +1,4 @@
-package com.zhangfuxing.profileservice.transfer;
+package com.zhangfuxing.profileservice.transfermodule;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 

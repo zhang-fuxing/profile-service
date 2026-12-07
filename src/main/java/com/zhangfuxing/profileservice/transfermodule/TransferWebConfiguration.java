@@ -1,4 +1,4 @@
-package com.zhangfuxing.profileservice.transfer;
+package com.zhangfuxing.profileservice.transfermodule;
 
 import com.zhangfuxing.profileservice.filetransfer.web.AuthFilter;
 import com.zhangfuxing.profileservice.filetransfer.web.RequestPaths;

@@ -28,7 +28,7 @@ import org.springframework.context.annotation.FilterType;
  * {@code /transfer/api/**} 路由，更糟的是认证过滤器本身靠 {@code FilterRegistrationBean} 才挂上，
  * 会出现「路由在、认证不在」的组合。</p>
  *
- * <p>引擎包只由 {@link com.zhangfuxing.profileservice.transfer.TransferModuleConfiguration} 的
+ * <p>引擎包只由 {@link com.zhangfuxing.profileservice.transfermodule.TransferModuleConfiguration} 的
  * {@code @ComponentScan} 引入，那条路径带 {@code @ConditionalOnProperty(modules.transfer.enabled)}。</p>
  */
 @SpringBootConfiguration

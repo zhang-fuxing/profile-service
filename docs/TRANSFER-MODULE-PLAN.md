@@ -43,7 +43,7 @@
 com.zhangfuxing.profileservice
 ├── gateway/            配置驱动端点（现有，不动）
 ├── filetransfer/       ← 从独立工程 file-transfer 整包迁入（引擎本体，内部结构未改）
-├── transfer/           传输模块装配层（开关、数据源、JPA、Web 前缀）
+├── transfermodule/     传输模块装配层（开关、数据源、JPA、Web 前缀）
 ├── bridge/             目录端点 ↔ filetransfer 的桥接
 └── ProfileServiceApplication
 ```
@@ -51,10 +51,12 @@ com.zhangfuxing.profileservice
 包名分工：
 
 - `filetransfer` 是引擎：上传、下载、配额、限速、审计、元数据。改传输逻辑只动这里。
-- `transfer` 是装配：`TransferModuleConfiguration`（总开关 + 扫描）、`TransferJpaConfiguration`、`TransferWebConfiguration`、`TransferPaths`。改开关、数据源、路由前缀只动这里。
+- `transfermodule` 是装配：`TransferModuleConfiguration`（总开关 + 扫描）、`TransferJpaConfiguration`、`TransferWebConfiguration`、`TransferPaths`。改开关、数据源、路由前缀只动这里。
 - `bridge` 是适配：目录端点要用的 fileId 查询、签名直链、分片代理。
 
-迁入时曾保留上游包名 `com.kingshine.filetransfer`（理由：上游若继续维护可整包覆盖）。上游不再维护后已统一到 `com.zhangfuxing.profileservice.filetransfer`，`filetransfer` 这一段保留，用来区分「引擎」与「装配」——`transfer` 这个名字已被装配层占用，两者混用会让「改哪个包」变得含糊。
+装配层不叫 `transfer`：它和引擎的 `filetransfer` 只差一个前缀，看代码时总要停顿一下分辨。`transfermodule` 指向「模块的装配边界」，与引擎、与桥都不重叠。它必须留在主扫描范围内（`TransferModuleConfiguration` 靠主扫描发现自己再判开关），所以不能并进被排除的 `filetransfer`，也不适合并进只做跨模块适配的 `bridge`。
+
+迁入时曾保留上游包名 `com.kingshine.filetransfer`（理由：上游若继续维护可整包覆盖）。上游不再维护后已统一到 `com.zhangfuxing.profileservice.filetransfer`，`filetransfer` 这一段保留，用来区分「引擎」与「装配」。
 
 不拆 Maven 多模块的理由：产出仍是一份 fat jar、一条启动命令；多模块只会让 IDE 与脚本变复杂，运行期隔离并不因为拆模块而自动获得（依赖仍在同一 classpath）。真正的隔离靠第 4 节的装配边界。
 

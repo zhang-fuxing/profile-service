@@ -73,7 +73,7 @@ Pop-Location
 | 结果集模板 | `render/FreemarkerTemplateEngine`、`render/TemplateRenderer`（按 `response.template` 分派） |
 | 配置历史/导入 | `EndpointConfigFileService`、`admin/SpecImporter` |
 | 录制/回放/断言 | `RequestRecorder`、`RequestArchive`、`admin/RequestReplayService`、`admin/ResponseAssertionEvaluator` |
-| 传输装配 | `transfer/TransferModuleConfiguration`、`TransferJpaConfiguration`、`TransferWebConfiguration`、`TransferPaths`；配置 `src/main/resources/transfer.yml` |
+| 传输装配 | `transfermodule/TransferModuleConfiguration`、`TransferJpaConfiguration`、`TransferWebConfiguration`、`TransferPaths`；配置 `src/main/resources/transfer.yml` |
 | 传输桥（目录端点） | `bridge/TransferDirectoryBridge`（列表 fileId + 签名直链）、`bridge/DirectoryChunkController`（`/__gateway/directory-chunks`）、`render/DirectoryRenderer` 的 `applyTransferLinks`/`redirectToTransfer` |
 | 传输控制台 | 源码 `transfer-console/`（产物 `src/main/resources/console/`）；`filetransfer/web/ConsoleGuardInterceptor`、`filetransfer/config/WebMvcConfig`；入口 `GatewayAdminController.health` 的 `transferConsoleUrl` |
 
@@ -191,7 +191,7 @@ endpoints:
 
 ## 传输模块（内嵌）
 
-单仓库、单 Maven 模块、单进程。文件传输服务以「内嵌模块」存在，包按职责分三段：引擎 `com.zhangfuxing.profileservice.filetransfer`（原独立工程整包迁入）、装配 `com.zhangfuxing.profileservice.transfer`（开关/数据源/JPA/前缀）、桥 `com.zhangfuxing.profileservice.bridge`（目录端点）。对外挂在 `transfer.web.prefix`（默认 `/transfer`）。
+单仓库、单 Maven 模块、单进程。文件传输服务以「内嵌模块」存在，包按职责分三段：引擎 `com.zhangfuxing.profileservice.filetransfer`（原独立工程整包迁入）、装配 `com.zhangfuxing.profileservice.transfermodule`（开关/数据源/JPA/前缀）、桥 `com.zhangfuxing.profileservice.bridge`（目录端点）。对外挂在 `transfer.web.prefix`（默认 `/transfer`）。装配包叫 `transfermodule` 而不是 `transfer`，是为了和引擎的 `filetransfer` 一眼区分。
 
 - **三个开关**：`modules.transfer.enabled`（总闸：数据源/JPA/`/**` 路由/鉴权过滤器）、`file.storage.console.enabled`（控制台页面）、`directory.transfer.root-id` 之类按端点开（目录端点各自配 `transfer`）。默认全关，关闭时启动行为与只有网关时完全一致。
 - **两套配置**：网关走 `endpoints/*.yml` + `application.yml`；传输模块走 `src/main/resources/transfer.yml` 的 `file.storage.*` + `transfer.datasource` / `transfer.jpa`，**独立元数据库**，不碰网关数据源。`spring.autoconfigure.exclude` 里的 `DataSourceAutoConfiguration`/`HibernateJpaAutoConfiguration` 不能删，否则 Boot 会按 `spring.datasource` 再建一套。

@@ -1,4 +1,4 @@
-package com.zhangfuxing.profileservice.transfer;
+package com.zhangfuxing.profileservice.transfermodule;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
